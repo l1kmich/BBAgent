@@ -1,0 +1,36 @@
+{
+    "root_group": {
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {},
+        "name": ""
+    },
+    "metrics": {
+        "dropped_iterations": {
+            "count": 1169,
+            "rate": 226.96167298170113,
+            "thresholds": {
+                "count==0": true
+            }
+        },
+        "vus": {
+            "value": 2000,
+            "min": 0,
+            "max": 2000
+        },
+        "vus_max": {
+            "value": 2000,
+            "min": 1932,
+            "max": 2000
+        },
+        "data_sent": {
+            "rate": 176205.35455205172,
+            "count": 907572
+        },
+        "data_received": {
+            "rate": 0,
+            "count": 0
+        }
+    }
+}

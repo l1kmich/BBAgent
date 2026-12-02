@@ -1,0 +1,44 @@
+{
+  "mode": "kafka",
+  "llm_provider": "fake",
+  "prompt_class": "repeat_historical_payment_then_cancel",
+  "offered_rps": 0.2,
+  "elapsed_seconds": 21.524,
+  "chat_submission_rps": 0.2,
+  "requests": 5,
+  "http_status_counts": {
+    "202": 5
+  },
+  "terminal_run_states": {
+    "waiting_confirmation": 5
+  },
+  "trace_operation_counts": {
+    "ChatSubmitted": 5,
+    "bank_read:get_transactions": 10,
+    "draft": 5
+  },
+  "draft_cleanup_states": {
+    "cancelled": 5
+  },
+  "unsigned_draft_cancellations": 5,
+  "application_errors": 0,
+  "first_sse_update_ms": {
+    "count": 5,
+    "p50": 269.12378699853434,
+    "p95": 278.3262590000959,
+    "p99": 278.3262590000959
+  },
+  "end_to_end_completion_ms": {
+    "count": 5,
+    "p50": 1128.2842220007296,
+    "p95": 1218.6965529999725,
+    "p99": 1218.6965529999725,
+    "mean": 1137.543
+  },
+  "draft_cancel_cleanup_ms": {
+    "count": 5,
+    "p50": 327.48924999941664,
+    "p95": 338.8000300001295,
+    "p99": 338.8000300001295
+  }
+}

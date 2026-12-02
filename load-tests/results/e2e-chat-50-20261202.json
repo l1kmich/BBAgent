@@ -1,0 +1,43 @@
+{
+  "mode": "kafka",
+  "llm_provider": "fake",
+  "prompt_class": "synthetic_read_balance",
+  "offered_rps": 0.3,
+  "elapsed_seconds": 164.285,
+  "chat_submission_rps": 0.3,
+  "requests": 50,
+  "http_status_counts": {
+    "202": 50
+  },
+  "terminal_run_states": {
+    "complete": 50
+  },
+  "trace_operation_counts": {
+    "ChatSubmitted": 50,
+    "bank_read:list_accounts": 50,
+    "answer": 50,
+    "Assistant": 50
+  },
+  "draft_cleanup_states": {},
+  "unsigned_draft_cancellations": 0,
+  "application_errors": 0,
+  "first_sse_update_ms": {
+    "count": 50,
+    "p50": 274.3240519994288,
+    "p95": 533.8076000007277,
+    "p99": 534.4172889999754
+  },
+  "end_to_end_completion_ms": {
+    "count": 50,
+    "p50": 808.0626070004655,
+    "p95": 1081.2142720005795,
+    "p99": 1184.368882999479,
+    "mean": 853.109
+  },
+  "draft_cancel_cleanup_ms": {
+    "count": 0,
+    "p50": null,
+    "p95": null,
+    "p99": null
+  }
+}

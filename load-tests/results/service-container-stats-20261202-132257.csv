@@ -1,0 +1,22 @@
+utc,container,cpu,memory,memory_percent
+2026-12-02T10:22:58.8325876Z,bbagent-agent-crush,45.02%,288.8MiB / 1GiB,28.20%
+2026-12-02T10:23:00.9716618Z,bbagent-agent-crush,128.36%,292.7MiB / 1GiB,28.59%
+2026-12-02T10:23:03.1134593Z,bbagent-agent-crush,98.83%,289MiB / 1GiB,28.22%
+2026-12-02T10:23:06.1253629Z,bbagent-agent-crush,48.88%,288.1MiB / 1GiB,28.13%
+2026-12-02T10:23:08.2931187Z,bbagent-agent-crush,74.72%,327.7MiB / 1GiB,32.00%
+2026-12-02T10:23:10.4279832Z,bbagent-agent-crush,78.45%,330.1MiB / 1GiB,32.23%
+2026-12-02T10:23:12.5897827Z,bbagent-agent-crush,57.55%,332.7MiB / 1GiB,32.49%
+2026-12-02T10:23:14.7506281Z,bbagent-agent-crush,83.51%,335.7MiB / 1GiB,32.78%
+2026-12-02T10:23:16.9102043Z,bbagent-agent-crush,52.40%,338.4MiB / 1GiB,33.05%
+2026-12-02T10:23:19.0701186Z,bbagent-agent-crush,50.81%,340.4MiB / 1GiB,33.24%
+2026-12-02T10:23:21.2255184Z,bbagent-agent-crush,36.15%,341MiB / 1GiB,33.30%
+2026-12-02T10:23:24.2384282Z,bbagent-agent-crush,13.93%,337.8MiB / 1GiB,32.99%
+2026-12-02T10:23:26.5729220Z,bbagent-agent-crush,98.96%,357.7MiB / 1GiB,34.93%
+2026-12-02T10:23:28.8503959Z,bbagent-agent-crush,212.24%,382.8MiB / 1GiB,37.38%
+2026-12-02T10:23:30.9908252Z,bbagent-agent-crush,114.29%,461.6MiB / 1GiB,45.08%
+2026-12-02T10:23:33.1482247Z,bbagent-agent-crush,143.17%,465MiB / 1GiB,45.41%
+2026-12-02T10:23:35.2968395Z,bbagent-agent-crush,106.50%,465.2MiB / 1GiB,45.43%
+2026-12-02T10:23:37.4252589Z,bbagent-agent-crush,112.04%,465.2MiB / 1GiB,45.43%
+2026-12-02T10:23:39.6012059Z,bbagent-agent-crush,81.91%,459.1MiB / 1GiB,44.83%
+2026-12-02T10:23:42.6119467Z,bbagent-agent-crush,6.63%,458.3MiB / 1GiB,44.76%
+2026-12-02T10:23:44.8113005Z,bbagent-agent-crush,70.52%,460.3MiB / 1GiB,44.95%

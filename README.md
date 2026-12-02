@@ -64,7 +64,7 @@
 docker compose -f docker-compose.yml -f docker-compose.openrouter.yml up -d --build --wait web coordinator_worker voice
 ```
 
-Чат использует `qwen/qwen3.5-9b`, распознавание речи — `openai/whisper-large-v3`. Модели задаются через `OPENROUTER_CHAT_MODEL` и `OPENROUTER_STT_MODEL`. Обе интеграции требуют маршрут с Zero Data Retention. Подробности об отправляемых данных и защищённом запуске есть в [описании архитектуры](docs/production-architecture-and-llm-security.md#data-sent-to-inference-services).
+В OpenRouter overlay чат по умолчанию использует `deepseek/deepseek-v4.1-flash-1017`, распознавание речи — `openai/whisper-large-v3`. Модели задаются через `OPENROUTER_CHAT_MODEL` и `OPENROUTER_STT_MODEL`. Обе интеграции требуют маршрут с Zero Data Retention. Подробности об отправляемых данных и защищённом запуске есть в [описании архитектуры](docs/production-architecture-and-llm-security.md#data-sent-to-inference-services).
 
 [План приёмки](docs/technical-completion-and-acceptance-plan.md) · [Результаты сквозных проверок](docs/implementation-evidence-2026-12-02.md) · [Настройки рабочей модели](docs/production-architecture-and-llm-security.md)
 

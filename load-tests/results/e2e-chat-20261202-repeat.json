@@ -1,0 +1,29 @@
+{
+  "mode": "kafka",
+  "llm_provider": "fake",
+  "prompt_class": "synthetic_read_balance",
+  "offered_rps": 0.2,
+  "elapsed_seconds": 45.958,
+  "chat_submission_rps": 0.2,
+  "requests": 10,
+  "http_status_counts": {
+    "202": 10
+  },
+  "terminal_run_states": {
+    "complete": 10
+  },
+  "application_errors": 0,
+  "first_sse_update_ms": {
+    "count": 10,
+    "p50": 277.5925619989721,
+    "p95": 531.4006989992777,
+    "p99": 531.4006989992777
+  },
+  "end_to_end_completion_ms": {
+    "count": 10,
+    "p50": 808.5852399999567,
+    "p95": 958.005308999418,
+    "p99": 958.005308999418,
+    "mean": 846.477
+  }
+}

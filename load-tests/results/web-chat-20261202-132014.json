@@ -1,0 +1,148 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+            "chat accepted or rate-limited": {
+                "id": "504a575bafcc11bf75baafbf4ec89833",
+                "passes": 41,
+                "fails": 0,
+                "name": "chat accepted or rate-limited",
+                "path": "::chat accepted or rate-limited"
+            }
+        }
+    },
+    "metrics": {
+        "http_req_receiving": {
+            "min": 0.075075,
+            "med": 0.1120855,
+            "max": 0.838038,
+            "p(90)": 0.2054929,
+            "p(95)": 0.31442059999999955,
+            "p(99)": 0.6372966699999982,
+            "avg": 0.14605114285714285
+        },
+        "http_req_duration": {
+            "min": 4.047526,
+            "med": 14.1469595,
+            "max": 58.320368,
+            "p(90)": 18.4540722,
+            "p(95)": 19.268597899999996,
+            "p(99)": 43.68835482999987,
+            "avg": 13.61314104761904
+        },
+        "http_req_failed": {
+            "passes": 11,
+            "fails": 31,
+            "value": 0.2619047619047619
+        },
+        "http_reqs": {
+            "count": 42,
+            "rate": 1.0488257861995582
+        },
+        "http_req_tls_handshaking": {
+            "p(95)": 0,
+            "p(99)": 0,
+            "avg": 0,
+            "min": 0,
+            "med": 0,
+            "max": 0,
+            "p(90)": 0
+        },
+        "iterations": {
+            "count": 41,
+            "rate": 1.0238537436709974
+        },
+        "chat_rate_limited_429": {
+            "count": 11,
+            "rate": 0.27469246781417006
+        },
+        "http_req_sending": {
+            "med": 0.06698899999999999,
+            "max": 0.246233,
+            "p(90)": 0.13313739999999993,
+            "p(95)": 0.17796099999999995,
+            "p(99)": 0.22146161999999978,
+            "avg": 0.07554004761904762,
+            "min": 0.028738
+        },
+        "data_received": {
+            "count": 23525,
+            "rate": 587.4673004843954
+        },
+        "iteration_duration": {
+            "min": 4.269949,
+            "med": 14.266868,
+            "max": 61.333116,
+            "p(90)": 18.37132,
+            "p(95)": 19.007747,
+            "p(99)": 44.633176000000056,
+            "avg": 13.785308024390241
+        },
+        "vus": {
+            "value": 0,
+            "min": 0,
+            "max": 0
+        },
+        "chat_accepted_202": {
+            "count": 30,
+            "rate": 0.7491612758568273
+        },
+        "vus_max": {
+            "value": 1,
+            "min": 1,
+            "max": 1
+        },
+        "http_req_duration{expected_response:true}": {
+            "avg": 15.600373741935483,
+            "min": 7.292998,
+            "med": 14.97384,
+            "max": 58.320368,
+            "p(90)": 18.64855,
+            "p(95)": 20.9668815,
+            "p(99)": 47.614016899999974
+        },
+        "http_req_blocked": {
+            "max": 5.427429,
+            "p(90)": 0.018420199999999998,
+            "p(95)": 0.12316879999999962,
+            "p(99)": 4.153925949999989,
+            "avg": 0.1971535714285715,
+            "min": 0.005056,
+            "med": 0.009559
+        },
+        "http_req_waiting": {
+            "med": 13.850113499999999,
+            "max": 58.090363,
+            "p(90)": 18.2838554,
+            "p(95)": 19.104922,
+            "p(99)": 43.441370909999875,
+            "avg": 13.391549857142861,
+            "min": 3.806132
+        },
+        "data_sent": {
+            "count": 14029,
+            "rate": 350.33278463318106
+        },
+        "http_req_connecting": {
+            "max": 2.193498,
+            "p(90)": 0,
+            "p(95)": 0,
+            "p(99)": 2.18437099,
+            "avg": 0.10392226190476189,
+            "min": 0,
+            "med": 0
+        },
+        "checks": {
+            "passes": 41,
+            "fails": 0,
+            "value": 1
+        }
+    },
+    "setup_data": {
+        "cookie": "VkebgpTUYT2CnsH6Tf22VAkPw4Qc98ou38M8FEDhOwM",
+        "csrf": "tEFOMpfz6u3XScQ75lUUzuiLU-jborREWMPtMQQA5qQ"
+    }
+}
