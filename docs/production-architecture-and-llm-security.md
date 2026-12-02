@@ -15,7 +15,7 @@ flowchart LR
     Bank -->|gRPC bank identity| Profile
     Profile --> Keycloak
     Profile --> Redis
-    Web -->|Authenticated audio upload| Voice[Local faster-whisper]
+    Web -->|Authenticated audio upload| Voice[OpenRouter audio adapter]
     Web <-->|UI commands and events| Kafka
     Kafka <--> Coordinator
     Kafka <--> Bank
@@ -23,7 +23,7 @@ flowchart LR
     Coordinator --> RabbitMQ
     RabbitMQ --> Worker
     Worker -->|Service token| Agent
-    Agent -->|Allowlisted OpenAI-compatible API| Model[In-perimeter model]
+    Agent -->|Allowlisted OpenAI-compatible API| Model[OpenRouter]
     Bank --> Pg[(PostgreSQL 17)]
     Coordinator --> Pg
     Worker --> Pg
@@ -38,23 +38,21 @@ Kafka transports UI, bank, knowledge and agent events. RabbitMQ dispatches reaso
 
 ## Data sent to inference services
 
-The Agent removes recognized secrets and substitutes structured or pattern-matched IBANs, УНП, BICs, phones, email addresses, card PANs and counterparty names with placeholders mapped in memory for the step. Surrogate reference IDs and amounts stay available to the model. Account references containing IBANs use placeholders. The adapter sends messages to the configured allowlisted endpoint and disables redirects. It caps output at 4,096 tokens or the smaller configured limit.
+The Agent removes recognized secrets, including labeled SMS codes, PINs and card security codes. It substitutes recognized identifiers with aliases before sending the message, history and observations to a live model. Coverage includes compact and print-format Belarusian IBANs, labeled numeric and alphanumeric УНП, BIC, phone, email, card PAN, labeled passport numbers, personal identification numbers, structured addresses and counterparty names. Recognized counterparty names are also replaced when repeated in prompt text. The alias map stays in Agent memory for one step. Operational reference IDs and amounts remain available to the model. The adapter uses the configured allowlisted endpoint, disables redirects and JVM proxy discovery, and caps output at 4,096 tokens or the smaller configured limit. [SWIFT IBAN Registry](https://www.swift.com/sites/default/files/files/iban-registry_4.pdf#page=19)
 
-Retrieved data enters the prompt as untrusted observations. The Agent validates returned actions and evidence references, restores applicable placeholders, and then checks restored values and references against the original observations. The Coordinator enforces the cumulative serialized request budget for each run. Its character count excludes fixed model instructions and HTTP retries.
+Retrieved data enters the prompt as untrusted observations. The Agent neutralizes alias-shaped input, validates the model's action and evidence, and rejects unknown or incompatible aliases in bank actions. It restores only supported values for action fields and checks restored references against the original observations. Banking identifiers remain masked in model-generated prose. The Coordinator enforces the cumulative serialized request budget for each run. Model budget reservations include fixed instructions, output caps, and retries.
 
-Pattern-based tokenization can miss unexpected free-text names or identifiers. Prompts can still contain sensitive amounts, purposes and relationships after tokenization. Keep bank and organizer data on approved local inference.
+This is reversible pseudonymization. Pattern-based detection can miss unexpected free-text names or identifiers, and prompts can still contain sensitive amounts, payment purposes and relationships. Keep bank and organizer data on approved local inference.
 
-The production overlay blocks OpenRouter. For approved tests, `docker-compose.openrouter.yml` switches chat and speech recognition together using `OPENROUTER_API_KEY`. The chat adapter requires explicit opt-in, an exact host and port match, and HTTPS on port 443. Both adapters send `provider.zdr=true` and `provider.data_collection=deny` and reject redirects. Apply the OpenRouter overlay to the base Compose file. The base stack includes organizer fixtures, which require organizer approval before external processing. Eligible routes, residency and retention exceptions depend on the applicable terms and account settings. [OpenRouter routing controls](https://openrouter.ai/blog/insights/zero-data-retention/) · [OpenRouter data processing agreement](https://openrouter.ai/assets/data-processing-agreement.pdf#page=3)
+The synthetic stack uses the configured OpenRouter API key for chat, verification, embeddings, image recognition, speech transcription, and synthesis. Agent uses the exact OpenRouter HTTPS endpoint, disables redirects, and requests Zero Data Retention. The verifier sees a candidate answer and cited facts. [OpenRouter routing controls](https://openrouter.ai/docs/guides/routing/provider-selection)
 
-The BFF checks the session, CSRF and rate limit before accepting multipart audio. The voice container caps uploads at 10 MiB and decoded duration at 60 seconds. Each voice process accepts one inference request at a time and records counts and timings. The browser puts the transcript in the composer for review before submission. In production, the approved mounted Whisper model loads offline, and `/ready` reports when it has loaded.
-
-In the OpenRouter configuration the voice container decodes the upload locally and sends mono WAV to the transcription endpoint. The waveform contains the original speech, including any spoken identifiers. The Agent's text tokenization applies later, when the user submits a transcript for chat. The voice service returns an error when the external route fails. OpenRouter still processes the content and retains operational metadata under its applicable policy. [OpenRouter speech-to-text API](https://openrouter.ai/docs/guides/overview/multimodal/stt) · [OpenRouter retention policies](https://openrouter.ai/blog/insights/zero-data-retention/)
+The BFF checks the session, CSRF, and rate limit before accepting multipart audio. The voice service limits uploads to 10 MiB and decoded duration to 60 seconds. Audio and images go to OpenRouter for recognition. The user reviews the transcript or extracted fields before sending a chat request. [OpenRouter speech-to-text API](https://openrouter.ai/docs/guides/overview/multimodal/stt)
 
 ## Threat model
 
 | Threat | Repository control | Deployment requirement |
 | --- | --- | --- |
-| Public model disclosure | Host allowlist, no redirects, OpenRouter opt-in, ZDR request policy and tokenization | Enforce service egress rules independently. Keep bank and organizer data on approved local inference. |
+| Public model disclosure | Exact HTTPS endpoint, no redirects, scoped aliases and Zero Data Retention routing. | Use synthetic inputs for this release. |
 | Prompt injection or fabricated payment fields | Untrusted observation boundaries, strict action validation, bank-side checks and explicit payment confirmation | Qualify the actual model on acceptance data. Monitor rejected and unexpected decisions. |
 | Session theft or cross-client access | Production PKCE redirects, secure cookies, CSRF, BFF ownership checks and bank-side identity checks | Terminate TLS at a trusted proxy. Omit callback query strings from access logs. Encrypt storage and backups containing chat and session data. |
 | Resource exhaustion | Per-run context budget, model output cap, BFF rate limiting, and bounded voice uploads, decode and inference | Apply ingress timeouts and size limits. Use shared rate limiting at the ingress for a multi-replica deployment. |
@@ -74,7 +72,7 @@ In the OpenRouter configuration the voice container decodes the upload locally a
 
 - Start with `.env.example` and supply distinct PostgreSQL, Redis, RabbitMQ, OIDC, and Agent credentials. Example values are development fixtures. Apply role changes separately and verify cross-database connection denial on pre-existing PostgreSQL volumes.
 - Set `KC_COMPUTER_URL` to the public HTTPS identity origin and `BBAGENT_OIDC_REDIRECT_URI` to the approved HTTPS Web URL ending in `/auth/callback`. The client uses S256 PKCE and an exact redirect. Redirect mode disables the BFF password form and direct grants for the configured Keycloak app client.
-- Mount the vetted `small/` faster-whisper model under `WHISPER_MODEL_DIR`. Set `AGENT_LLM_BASE_URL`, `AGENT_LLM_ALLOWED_HOSTS` and `AGENT_LLM_MODEL` for the approved in-perimeter endpoint. The base Compose file uses FakeLLM for repeatable synthetic runs. The overlay activates live inference.
+- Configure `OPENROUTER_API_KEY` for the synthetic deployment. The acceptance overlay runs FakeLLM in CI and uses the OpenRouter overlay for live model tests.
 - The overlay exposes only Web and Keycloak on loopback for the HTTPS proxy. Its internal bridge still carries HTTP, gRPC and broker traffic. Apply network segmentation, transport security and monitored retention before handling sensitive data.
 - The simulator uses a configured synthetic OTP. Real banking release requires an approved signing system, production identity and tenant provisioning, backup and recovery verification, and the bank's security and regulatory sign-off.
 
@@ -85,14 +83,13 @@ The pasted implementation plan defines the engineering scope. The 1 December aud
 | Area | State in the working tree | Verification |
 | --- | --- | --- |
 | PostgreSQL migration | PostgreSQL provides relational persistence for the Compose stack and standalone MX demo. Web uses memory only for its isolated demo and tests. The empty workspace SQLite database was archived. | PostgreSQL tests for Bank, Coordinator, Knowledge and Web. Fresh Docker initialization and cross-database connection denial. Existing deployment data has a separate cutover. |
-| Whisper and Web usability | Authenticated audio proxy, size and duration validation, bounded inference, recorder lifecycle and transcript review. | Synthetic Russian audio ran through the BFF and the real Whisper model. Playwright covers the composer, mobile layout and payment controls. |
-| LLM security | Local live adapter, schema-constrained output, strict response validation, structured PII redaction, abuse limits, and negative-amount guard. OpenRouter is disabled in the production overlay. | The separate OpenRouter smoke profile passed six live checks with `qwen/qwen3.5-9b` and independently generated synthetic observations. Local and mock HTTP regression tests cover the allowlist, HTTPS, retention settings and restored IBAN validation. |
+| Voice and Web usability | Authenticated audio proxy, size and duration validation, recorder lifecycle and transcript review. | Synthetic Russian speech passed OpenRouter synthesis and transcription. |
+| LLM security | Schema-constrained output, strict response validation, PII masking, abuse limits and a second model for selected replies. | Component tests cover OpenRouter routing, sanitized prompts and candidate binding. |
 | Payment integrity | Bank enforces reserve at signing, applies common draft rules, and records settlement atomically. BFF reconciles an unknown signing result against bank state. | PostgreSQL settlement tests, before-sign and after-sign timeout regressions, and S1, S4, S7, S10 and negative-amount tests through the isolated stack with FakeLLM. |
-| Other audit regressions | Scenario coverage for statements and analytics, ambiguous recipients, repeat-rent payment, untrusted observations, cancellation, active Kafka fault injection, forecasts and structured Web updates. | Service and browser regressions. Acceptance against the organizer dataset and the selected local model is a separate check. |
-| Production readiness | Compose overlay, offline voice model mount, Keycloak PKCE redirect, internal port restrictions, pseudonymous coordinator audit and configuration example. | Compose validation and targeted tests. Site-specific TLS, broker controls, production signing, data migration and recovery acceptance remain deployment work. |
+| Other audit regressions | Scenario coverage for statements and analytics, ambiguous recipients, repeat-rent payment, untrusted observations, cancellation, active Kafka fault injection, forecasts and structured Web updates. | Service and browser regressions. Acceptance against the organizer dataset and the selected OpenRouter models is a separate check. |
+| Production readiness | Compose overlay, Keycloak PKCE redirect, internal port restrictions, pseudonymous coordinator audit and configuration example. | Compose validation and targeted tests. Site-specific TLS, broker controls, production signing, data migration and recovery acceptance remain deployment work. |
 
 ### Live inference results
 
 - **OpenRouter demo.** `qwen/qwen3.5-9b` passed the live Agent checks for balance read and answer, exact-amount draft, negative payment rejection, insufficient funds, and a policy-based explanation. The requests used the standalone smoke profile, schema-constrained output, compatible-provider routing and independently generated synthetic observations.
-- **Local candidate.** Qwen3.5-2B (Apache 2.0) ran through llama.cpp with the Q4_K_M weights and schema-constrained output. The isolated full stack passed S1 and the negative-amount check. S4 and S7 returned invalid model output and S10 was blocked by the S7 failure. Keep the local model selection gated on full acceptance. [Qwen model card](https://huggingface.co/Qwen/Qwen3.5-2B) · [Tested GGUF weights](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF)
 - **Browser and identity.** A browser recorded generated Russian audio and received a real Whisper transcript through the authenticated BFF. A separate Keycloak user received 404 for another user's run, and a voice upload without CSRF received 403.

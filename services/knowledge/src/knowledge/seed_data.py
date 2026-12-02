@@ -1,15 +1,15 @@
 import argparse
 import json
 import logging
+import os
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
 
 from sqlalchemy import delete
 
-from knowledge.config import settings
 from knowledge.db import SessionLocal
-from knowledge.embeddings import embed_text
+from knowledge.embeddings import MODEL_ID, embed_text, embedding_enabled
 from knowledge.models import (
     Account,
     BankDocument,
@@ -45,10 +45,8 @@ def load_seed(
 ) -> dict:
     """Idempotently load organizer synthetic seed data and rules into PostgreSQL."""
     seed = json.loads(path.read_text(encoding="utf-8-sig"))
-    if with_embeddings and not settings.embedding_model_path:
-        raise ValueError(
-            "Set EMBEDDING_MODEL_PATH to a local 384-dimensional model before --with-embeddings"
-        )
+    if with_embeddings and not embedding_enabled():
+        raise ValueError("Set OPENROUTER_API_KEY before --with-embeddings")
     with SessionLocal.begin() as session:
         if replace_source:
             session.execute(delete(BankDocument))
@@ -138,34 +136,7 @@ def load_seed(
                 )
             )
 
-        rules = json.loads((DATA_DIR / "rules_seed.json").read_text(encoding="utf-8-sig"))
-        for row in rules:
-            search_text = f"{row['search_text']} {row['title']} {row['explanation']}"
-            vector = embed_text(search_text) if with_embeddings else None
-            model_name = str(settings.embedding_model_path) if vector else None
-            if vector is None:
-                existing = session.get(Rule, (row["rule_id"], row["version"]))
-                if existing and existing.text_hash == text_hash(search_text):
-                    vector = existing.embedding
-                    model_name = existing.embedding_model
-            session.merge(
-                Rule(
-                    rule_id=row["rule_id"],
-                    version=row["version"],
-                    version_seq=row["version_seq"],
-                    title=row["title"],
-                    severity=row["severity"],
-                    explanation=row["explanation"],
-                    search_text=search_text,
-                    source_ref=row["source_ref"],
-                    source_version=row["source_version"],
-                    status=row["status"],
-                    approved=row["approved"],
-                    embedding=vector,
-                    embedding_model=model_name,
-                    text_hash=text_hash(search_text),
-                )
-            )
+        seed_rules(session, with_embeddings)
     report = build_reconciliation(seed)
     if report_path is not None:
         try:
@@ -178,6 +149,43 @@ def load_seed(
                 extra={"reason_type": type(exc).__name__},
             )
     return report
+
+
+def seed_rules(session, with_embeddings: bool) -> int:
+    rules = json.loads((DATA_DIR / "rules_seed.json").read_text(encoding="utf-8-sig"))
+    for row in rules:
+        search_text = f"{row['search_text']} {row['title']} {row['explanation']}"
+        digest = text_hash(search_text)
+        existing = session.get(Rule, (row["rule_id"], row["version"]))
+        vector = existing.embedding if existing and existing.text_hash == digest else None
+        model_name = existing.embedding_model if vector is not None else None
+        if (
+            with_embeddings
+            and row["approved"]
+            and row["status"] == "active"
+            and model_name != MODEL_ID
+        ):
+            vector = embed_text(search_text)
+            model_name = MODEL_ID if vector else None
+        session.merge(
+            Rule(
+                rule_id=row["rule_id"],
+                version=row["version"],
+                version_seq=row["version_seq"],
+                title=row["title"],
+                severity=row["severity"],
+                explanation=row["explanation"],
+                search_text=search_text,
+                source_ref=row["source_ref"],
+                source_version=row["source_version"],
+                status=row["status"],
+                approved=row["approved"],
+                embedding=vector,
+                embedding_model=model_name,
+                text_hash=digest,
+            )
+        )
+    return len(rules)
 
 
 def main() -> None:
@@ -195,9 +203,16 @@ def main() -> None:
     parser.add_argument(
         "--with-embeddings",
         action="store_true",
-        help="Build vectors using the configured local model",
+        help="Build vectors using OpenRouter",
     )
     args = parser.parse_args()
+    if os.environ.get("KNOWLEDGE_RULES_ONLY", "").lower() == "true":
+        if args.replace_source_data:
+            parser.error("--replace-source-data requires the full synthetic fixture importer")
+        with SessionLocal.begin() as session:
+            report = {"rules_seeded": seed_rules(session, args.with_embeddings)}
+        print(json.dumps(report))
+        return
     report = load_seed(args.seed, args.replace_source_data, args.with_embeddings)
     print(json.dumps(report, ensure_ascii=False, indent=2))
 

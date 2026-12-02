@@ -21,6 +21,7 @@ class TestCreateUserCase:
         result = await create_user_case.execute(
             username="user",
             email="user@example.com",
+            phone="+375291112233",
             password="secret",
             first_name="Ivan",
             last_name="Ivanov",
@@ -36,7 +37,7 @@ class TestCreateUserCase:
         assert payload["enabled"] is True
         assert payload["emailVerified"] is True
         assert "requiredActions" not in payload
-        assert "attributes" not in payload
+        assert payload["attributes"] == {"phone": ["+375291112233"]}
         assert payload["credentials"] == [
             {"type": "password", "value": "secret", "temporary": False}
         ]

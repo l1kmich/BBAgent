@@ -3,6 +3,7 @@ package com.bbagent.agent.step.application;
 import com.bbagent.agent.step.contract.AnswerArguments;
 import com.bbagent.agent.step.contract.BankReadArguments;
 import com.bbagent.agent.step.contract.BankReadOperation;
+import com.bbagent.agent.step.contract.HistoryItem;
 import com.bbagent.agent.step.contract.Candidate;
 import com.bbagent.agent.step.contract.ClarifyArguments;
 import com.bbagent.agent.step.contract.DraftArguments;
@@ -27,10 +28,12 @@ import java.util.function.UnaryOperator;
 
 public final class StepDecisionValidator {
 
+    private final ObjectMapper mapper;
     private final ObjectReader responseReader;
     private final Validator validator;
 
     public StepDecisionValidator(ObjectMapper mapper, Validator validator) {
+        this.mapper = mapper;
         this.responseReader = mapper.readerFor(StepResponse.class).with(
                 DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
                 DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
@@ -73,6 +76,33 @@ public final class StepDecisionValidator {
             default -> { }
         }
         return resolved;
+    }
+
+    BankReadArguments previousTransactionSearch(StepRequest request) {
+        boolean currentTurn = true;
+        for (HistoryItem item : request.getHistory().reversed()) {
+            if ("user".equals(item.getRole())) {
+                if (!currentTurn) {
+                    break;
+                }
+                currentTurn = false;
+                continue;
+            }
+            if (!currentTurn && "step".equals(item.getRole()) && "bank_read".equals(item.getAction())
+                    && item.getArguments() != null
+                    && "get_transactions".equals(item.getArguments().get("operation"))) {
+                try {
+                    BankReadArguments previous = mapper.convertValue(item.getArguments(), BankReadArguments.class);
+                    if (validator.validate(previous).isEmpty() && previous.getFilters().getPaymentId() == null) {
+                        return previous;
+                    }
+                } catch (IllegalArgumentException ex) {
+                    // Older or incompatible history cannot be used to reconstruct a bank request.
+                }
+                break;
+            }
+        }
+        return null;
     }
 
     private void validateRead(BankReadArguments arguments, List<Observation> observations) {

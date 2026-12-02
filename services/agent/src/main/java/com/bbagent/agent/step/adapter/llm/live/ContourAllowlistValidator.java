@@ -22,9 +22,11 @@ public class ContourAllowlistValidator {
         URI resolvedUri = combinePath(baseUri, properties.getChatCompletionsPath());
         validateUriAgainstAllowlist(resolvedUri, properties.getAllowedHosts());
         if (isOpenRouter(resolvedUri)
-                && (!properties.isAllowOpenRouter() || !properties.hasApiKey()
-                || !"https".equalsIgnoreCase(resolvedUri.getScheme()) || effectivePort(resolvedUri) != 443)) {
-            throw new LlmUnavailableException("OpenRouter requires explicit opt-in, credentials and HTTPS on port 443");
+                && (!properties.isSyntheticSmokeProfile() || !properties.isAllowOpenRouter()
+                || !properties.hasApiKey() || !"https".equalsIgnoreCase(resolvedUri.getScheme())
+                || effectivePort(resolvedUri) != 443 || !"openrouter.ai".equalsIgnoreCase(resolvedUri.getHost())
+                || !"/api/v1/chat/completions".equals(resolvedUri.getPath()) || resolvedUri.getRawQuery() != null)) {
+            throw new LlmUnavailableException("OpenRouter requires the loopback synthetic smoke profile, explicit opt-in, credentials and its HTTPS endpoint");
         }
         return resolvedUri;
     }

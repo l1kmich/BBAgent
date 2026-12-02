@@ -28,7 +28,9 @@ class Settings(BaseSettings):
 
     max_steps_per_run: int = Field(default=8, ge=1, le=20)
     max_run_prompt_chars: int = Field(default=48000, ge=1000, le=500000)
-    allow_cancel_draft_action: bool = Field(default=True)
+    run_deadline_seconds: int = Field(default=120, ge=10, le=600)
+    command_timeout_seconds: int = Field(default=25, ge=2, le=120)
+    max_run_model_units: int = Field(default=245000, ge=35000, le=3500000)
 
     @field_validator("db_url")
     @classmethod

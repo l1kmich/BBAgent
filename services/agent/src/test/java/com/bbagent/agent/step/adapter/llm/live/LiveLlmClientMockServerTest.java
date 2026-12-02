@@ -47,6 +47,42 @@ class LiveLlmClientMockServerTest {
     private final ObjectMapper objectMapper = JsonMapper.builder().findAndAddModules().build();
 
     @Test
+    void liveLlmClientClampsTemperatureSetsMaxTokensAndSendsOpenRouterHeaders() {
+        LiveLlmProperties props = new LiveLlmProperties();
+        props.setBaseUrl("https://openrouter.ai/api/v1");
+        props.setAllowedHosts(List.of("openrouter.ai:443"));
+        props.setModel("baidu/ernie-5.5-flash-preview:free");
+        props.setApiKey("sk-or-test");
+        props.setAllowOpenRouter(true);
+        props.setSyntheticSmokeProfile(true);
+        props.setTemperature(0.8);
+        props.setMaxTokens(512);
+        props.setHttpReferer("https://bbagent.local");
+        props.setXTitle("BBAgent");
+
+        RestClient.Builder restBuilder = RestClient.builder();
+        MockRestServiceServer server = MockRestServiceServer.bindTo(restBuilder).build();
+        server.expect(requestTo("https://openrouter.ai/api/v1/chat/completions"))
+                .andExpect(header("HTTP-Referer", "https://bbagent.local"))
+                .andExpect(header("X-Title", "BBAgent"))
+                .andExpect(jsonPath("$.temperature").value(0.1))
+                .andExpect(jsonPath("$.max_tokens").value(512))
+                .andExpect(jsonPath("$.provider.zdr").value(true))
+                .andExpect(jsonPath("$.provider.data_collection").value("deny"))
+                .andRespond(withSuccess("""
+                        {"id":"1","model":"baidu/ernie-5.5-flash-preview:free","choices":[{"message":{"role":"assistant","content":"{\\"ok\\":true}"},"finish_reason":"stop"}]}
+                        """, MediaType.APPLICATION_JSON));
+
+        LiveLlmClient client = new LiveLlmClient(props, restBuilder, objectMapper);
+        LlmPrompt prompt = LlmPrompt.of("system", "synthetic input",
+                LlmPromptMetadata.of("run", "step", "trace", List.of("answer")));
+
+        var output = client.generate(prompt);
+        assertThat(output.content()).isEqualTo("{\"ok\":true}");
+        server.verify();
+    }
+
+    @Test
     void requestsStructuredOutputForCurrentStepAndAllowedActions() {
         LiveLlmProperties properties = contourProperties();
         properties.setResponseFormatType("json_schema");

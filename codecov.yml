@@ -1,0 +1,58 @@
+coverage:
+  precision: 2
+  round: down
+  range: "60...90"
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 1%
+    patch:
+      default:
+        target: 70%
+        threshold: 5%
+
+comment:
+  layout: "reach,diff,flags,files"
+  behavior: default
+  require_changes: false
+
+flags:
+  agent:
+    paths:
+      - services/agent
+    carryforward: true
+  bank:
+    paths:
+      - services/bank/app
+    carryforward: true
+  coordinator:
+    paths:
+      - services/coordinator/coordinator_app
+    carryforward: true
+  knowledge:
+    paths:
+      - services/knowledge/src/knowledge
+    carryforward: true
+  web:
+    paths:
+      - services/web/backend
+    carryforward: true
+  profile:
+    paths:
+      - services/profile-service/backend/app
+    carryforward: true
+  voice:
+    paths:
+      - services/voice
+    carryforward: true
+
+ignore:
+  - "services/**/tests/**"
+  - "services/**/test_*.py"
+  - "services/web/e2e/**"
+  - "services/web/src/**"
+  - "services/mock-bank/**"
+  - "services/bank/mx_demo/**"
+  - "docs/**"
+  - "**/*.d.ts"

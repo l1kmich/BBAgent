@@ -12,3 +12,4 @@ class BankUser:
     sign_limit: str
     signature_level: str
     can_sign: bool
+    phone: str = ""

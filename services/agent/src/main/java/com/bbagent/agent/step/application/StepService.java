@@ -7,6 +7,7 @@ import com.bbagent.agent.step.contract.ClarifyArguments;
 import com.bbagent.agent.step.contract.StepRequest;
 import com.bbagent.agent.step.contract.StepResponse;
 import com.bbagent.agent.step.application.port.LlmClient;
+import com.bbagent.agent.step.application.port.LlmException;
 import lombok.RequiredArgsConstructor;
 
 import java.util.List;
@@ -25,9 +26,15 @@ public class StepService {
     private final LlmClient llm;
     private final StepDecisionValidator decisions;
     private final PiiTokenizer piiTokenizer;
+    private final PublicationGate publication;
 
     public StepService(PromptContextBuilder prompts, LlmClient llm, StepDecisionValidator decisions) {
-        this(prompts, llm, decisions, new PiiTokenizer());
+        this(prompts, llm, decisions, new PiiTokenizer(), null);
+    }
+
+    public StepService(PromptContextBuilder prompts, LlmClient llm, StepDecisionValidator decisions,
+                       PiiTokenizer piiTokenizer) {
+        this(prompts, llm, decisions, piiTokenizer, null);
     }
 
     public StepResponse decide(StepRequest request) {
@@ -42,17 +49,21 @@ public class StepService {
                 return decisions.validateDecision(request, payment);
             }
         }
-        if (details == null) {
+        if (details == null && !prompts.isPiiTokenizationEnabled()) {
             StepResponse clarification = PaymentIntake.clarifySpokenTransfer(request);
             if (clarification != null) {
                 return clarification;
             }
         }
+        StepResponse followUp = GroundedBankWorkflow.transactionPeriodFollowUp(request, decisions);
+        if (followUp != null) {
+            return decisions.validateDecision(request, followUp);
+        }
         StepResponse shared = GroundedBankWorkflow.sharedQueries(request);
         if (shared != null) {
             return decisions.validateDecision(request, shared);
         }
-        if (prompts.isPiiTokenizationEnabled()
+        if ((prompts.isPiiTokenizationEnabled() || publication != null)
                 && request.getAllowedActions().contains(ActionType.CLARIFY.getValue())
                 && PAYMENT_INTENT.matcher(request.getMessage()).find()
                 && NEGATIVE_AMOUNT.matcher(request.getMessage()).find()) {
@@ -60,21 +71,42 @@ public class StepService {
                     .stepId(request.getStepId())
                     .action(ActionType.CLARIFY)
                     .arguments(ClarifyArguments.builder()
-                            .question("Сумма платежа должна быть больше нуля. Укажите корректную сумму.")
+                            .question(PaymentIntake.POSITIVE_AMOUNT_QUESTION)
                             .build())
                     .evidence(List.of())
                     .build();
         }
-        if (!prompts.isPiiTokenizationEnabled()) {
+        if (!prompts.isPiiTokenizationEnabled() && publication == null) {
             return decisions.validate(request, llm.generate(prompts.build(request)));
         }
         StepResponse workflowDecision = GroundedBankWorkflow.decide(request);
         if (workflowDecision != null) {
             return decisions.validateDecision(request, workflowDecision);
         }
+        if (publication != null) {
+            StepResponse lookup = publication.ruleLookup(request);
+            if (lookup != null) {
+                return lookup;
+            }
+        }
+        if (!prompts.isPiiTokenizationEnabled()) {
+            if (request.getObservations().stream().anyMatch(observation -> "knowledge".equals(observation.getSource()))) {
+                return publication.fallback(request);
+            }
+            return decisions.validate(request, llm.generate(prompts.build(request)));
+        }
         PromptContextBuilder.TokenizedPrompt tokenized = prompts.buildTokenized(request);
-        return decisions.validate(request, llm.generate(tokenized.prompt()),
-                decision -> piiTokenizer.detokenize(decision, tokenized.tokenMap()));
+        try {
+            StepResponse candidate = decisions.validate(request, llm.generate(tokenized.prompt()),
+                    decision -> piiTokenizer.detokenize(decision, tokenized.tokenMap()));
+            return publication == null ? candidate : publication.check(request, candidate, tokenized.prompt());
+        } catch (LlmException ex) {
+            if (publication == null || !request.isActionAllowed(ActionType.ANSWER)
+                    || request.getObservations().isEmpty()) {
+                throw ex;
+            }
+            return publication.fallback(request);
+        }
     }
 
 }

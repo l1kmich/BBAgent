@@ -7,26 +7,45 @@ type Payment = {
   id: string; version: number; recipient: string; account: string; purpose: string;
   amount: string; fee: string; total: string; currency: string;
   document_id?: string; min_balance?: string;
+  recipient_account?: string; created_at?: string;
+  recipient_account_check?: { status: 'NO_HISTORY' | 'UNCHANGED' | 'CHANGED'; previous_account?: string; source_document_id?: string };
+  policy_checks?: { rule_id?: string; severity?: string; reason?: string; status?: string }[];
 };
 type MxReceipt = { id?: string; type?: string; message_type?: string; status?: string; at?: string; reason?: string; stage?: string; receipt_id?: string };
 type ReconciliationEntry = { status: string; at?: string; note?: string };
 type PaymentStatusEntry = { version: number; code: string; label: string; at?: string };
-type BankResult = {
+type AccountBalance = { account_id?: string; available?: string; balance?: string; currency?: string };
+type BankResult = AccountBalance & {
   stage?: string; reason?: string; reason_code?: string; next_step?: string; reconciliation?: string;
   document_id?: string; display_status?: string; document_date?: string; signed_at?: string;
   bank_accepted_at?: string; settled_at?: string; credited_at?: string; returned_at?: string;
   receipts?: MxReceipt[]; mx_events?: MxReceipt[]; reconciliation_history?: ReconciliationEntry[];
+  operation?: string; accounts?: AccountBalance[];
 };
 type SourceItem = {
   id: string; type?: string; label?: string; recipient?: string; date?: string;
   amount?: string; currency?: string; purpose?: string; step_id?: string; operation?: string;
+  version?: string; source_ref?: string;
 };
 type ChoiceItem = { id?: string; label: string; message?: string };
-type TraceStep = { step_id?: string; operation: string; outcome: string; status?: string; at?: string };
+type TraceStep = {
+  step_id?: string; operation: string; outcome: string; status?: string; at?: string; actor_id?: string;
+  purpose?: string; arguments?: Record<string, unknown>; duration_ms?: number; actor?: string;
+  rule_ids?: string[]; evidence?: string[];
+};
+type PlanStep = { id: string; label: string; status: 'pending' | 'in_progress' | 'completed' | 'failed' };
+type AuditEntry = {
+  at?: string; actor?: string; action: string; rule_ids?: string[]; duration_ms?: number;
+  details?: Record<string, unknown>;
+};
+type ForecastComponent = {
+  label?: string; name?: string; amount?: string; currency?: string; type?: string; source?: string;
+};
 type Forecast = {
   currency: string; balance: string; incoming: string; outgoing: string; expected: string;
   horizon: string; balance_date?: string; target_date?: string;
   assumptions: string[]; gaps: string[]; sources?: string[];
+  shortfall_amount?: string; components?: ForecastComponent[];
 };
 type Run = {
   run_id: string; version: number; trace_id: string; message?: string; status: string; answer: string;
@@ -37,19 +56,29 @@ type Run = {
   sources?: SourceItem[];
   choices?: ChoiceItem[];
   trace?: TraceStep[];
+  plan?: PlanStep[];
+  audit?: AuditEntry[];
   forecast?: Forecast;
   activity?: 'assistant' | 'bank' | 'rules' | 'draft';
+  stages?: { code: string; at?: string }[];
 };
 type DocumentFields = { recipient: string; amount: string; currency: string; purpose: string };
-type MxEntry = Partial<DocumentFields> & { id?: string; account?: string; status?: string; reasons?: string[] };
-type MxDocument = { format: string; id: string; created_at: string; groups: MxEntry[]; transactions: MxEntry[] };
+type MxEntry = Partial<DocumentFields> & {
+  id?: string; account?: string; status?: string; reasons?: string[]; reference_id?: string; reference_format?: string;
+  status_counts?: { status: string; count: number }[];
+};
+type MxDocument = {
+  format: string; id: string; created_at: string; groups: MxEntry[]; transactions: MxEntry[];
+  totals: { currency: string; amount: string }[]; warnings: string[];
+  amount_count: number;
+};
 type RecognizedDocument = { text: string; fields: Partial<DocumentFields>; method: 'text' | 'ocr' | 'mx'; mx?: MxDocument };
 type DocumentReview =
   | { status: 'reading'; name: string }
   | { status: 'failed'; name: string; error: string }
   | { status: 'ready'; name: string; text: string; fields: DocumentFields; mx?: MxDocument; canUseFields: boolean }
   | { status: 'inserted'; name: string };
-type Challenge = { token: string; demo_code?: string };
+type Challenge = { token: string; demo_code?: string; phone_masked?: string };
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { ...init, credentials: 'same-origin' });
@@ -67,17 +96,57 @@ function money(amount: string, currency = 'BYN') {
   return sign + BigInt(units).toLocaleString('ru-BY') + ',' + fraction.padEnd(2, '0') + '\u00a0' + currency;
 }
 
+function maskAccount(value?: string) {
+  if (!value) return value;
+  const digits = value.replace(/\s/g, '');
+  if (/^\d{9,}$/.test(digits)) return `${digits.slice(0, 4)}****${digits.slice(-4)}`;
+  if (/^[A-Z]{2}\d{2}[A-Z0-9]{10,30}$/i.test(digits)) return `${digits.slice(0, 4)}****${digits.slice(-4)}`;
+  return value;
+}
+
+function compactArguments(value: Record<string, unknown>) {
+  const parts = Object.entries(value).slice(0, 6).map(([key, item]) => {
+    const raw = typeof item === 'string' ? item : JSON.stringify(item);
+    const text = key.toLowerCase().includes('account') ? (maskAccount(raw) ?? raw) : raw;
+    return `${key}=${text.length > 80 ? text.slice(0, 80) + '…' : text}`;
+  });
+  return parts.join(', ');
+}
+
+function BalanceSummary({ bank }: { bank: BankResult }) {
+  const balances = (bank.accounts?.length ? bank.accounts : [bank]).filter(account => account.available != null || account.balance != null);
+  if (!balances.length) return null;
+  return <section className="money-summary forecast-summary" aria-label="Доступные средства">
+    {balances.map(({ account_id, available, balance, currency }, index) => <div key={account_id ?? index}>
+      <span>{account_id ? `Доступно на счёте ${account_id}` : 'Доступно на счёте'}</span>
+      <strong>{money(String(available ?? balance), currency)}</strong>
+    </div>)}
+  </section>;
+}
+
 const activityLabels = {
   assistant: 'Помощник анализирует запрос…',
   bank: 'Получаем данные из банка…',
   rules: 'Проверяем банковские правила…',
   draft: 'Готовим черновик платежа…',
-};
+} as const;
 const runLabels: Record<string, string> = {
   working: 'Запрос получен', submitting: 'Ожидаем ответ банка…', waiting_documents: 'Банк ожидает документы',
   waiting_confirmation: 'Ждёт подтверждения', clarify: 'Требуется уточнение',
-  complete: 'Завершён', cancelled: 'Отменён', failed: 'Не выполнен',
+  complete: 'Завершён', answered: 'Завершён', cancelled: 'Отменён', failed: 'Не выполнен',
 };
+const stageLabels: Record<string, string> = { ...runLabels, ...activityLabels };
+const planStatusLabels: Record<PlanStep['status'], string> = {
+  pending: 'ожидает', in_progress: 'выполняется', completed: 'готово', failed: 'ошибка',
+};
+const auditActorLabels: Record<string, string> = {
+  user: 'Пользователь', agent: 'Агент', bank: 'Банк', knowledge: 'Справочник', coordinator: 'Координатор',
+};
+const voiceStages = {
+  uploading: 'Отправляем запись…', uploaded: 'Запись получена…',
+  decoding: 'Подготавливаем звук…', recognizing: 'Распознаём речь…',
+} as const;
+type VoiceStage = keyof typeof voiceStages;
 const pendingStatuses = ['working', 'submitting', 'waiting_confirmation', 'waiting_documents'];
 const mxLabels: Record<string, string> = {
   'pain.001.001.09': 'Платёжное поручение',
@@ -92,47 +161,72 @@ const mxStatusLabels: Record<string, string> = {
 };
 
 function MxReport({ mx }: { mx: MxDocument }) {
+  const isStatusReport = mx.format === 'pacs.002.001.10';
+  const amountLabel = mx.format === 'pacs.004.001.09' ? 'К возврату по MX'
+    : isStatusReport ? 'Сумма исходных операций' : 'Сумма операций по MX';
   return <section className="mx-report" aria-label="Отчёт MX">
     <h3>{mxLabels[mx.format] ?? 'Документ MX'}</h3>
     <p className="hint"><code>{mx.format}</code> · {formatTimestamp(mx.created_at)}</p>
     <p className="hint">Номер сообщения <code>{mx.id}</code></p>
-    <p className="hint">Источник статусов и сумм — загруженный файл.</p>
+    <p className="hint">Загруженный файл · Операций: {mx.transactions.length}{mx.groups.length > 0 && ` · Групп: ${mx.groups.length}`}</p>
+    {!!mx.totals?.length && <div className="money-summary forecast-summary" aria-label={amountLabel}>
+      {mx.totals.map(({ currency, amount }) => <div key={currency}>
+        <span>{amountLabel}</span><strong>{money(amount, currency)}</strong>
+      </div>)}
+    </div>}
+    {mx.amount_count > 0 && mx.amount_count < mx.transactions.length &&
+      <p className="hint">Суммы указаны для {mx.amount_count} из {mx.transactions.length} операций.</p>}
+    {mx.warnings?.map(warning => <p key={warning} className="mx-warning">{warning}</p>)}
+    {mx.transactions.length === 0 && mx.groups.length === 0 && <p className="hint">В файле нет отдельных записей об операциях.</p>}
     {[...mx.groups.map(entry => ({ entry, label: 'Группа' })), ...mx.transactions.map(entry => ({ entry, label: 'Операция' }))]
       .map(({ entry, label }, index) => <section key={index} className="mx-entry">
         <h4>{label}{entry.id && <> <code>{entry.id}</code></>}</h4>
-        {entry.status && <p><span className="status">{mxStatusLabels[entry.status] ?? 'Код статуса'} · {entry.status}</span></p>}
-        {entry.recipient && <p>{entry.recipient}</p>}
-        {entry.account && <p className="hint"><code>{entry.account}</code></p>}
-        {entry.purpose && <p>{entry.purpose}</p>}
+        {entry.status ? <p><span className="status" data-mx-status={entry.status}>{mxStatusLabels[entry.status] ?? 'Код статуса MX'} · {entry.status}</span></p>
+          : isStatusReport && <p className="hint">Статус этой записи в файле отсутствует.</p>}
+        {entry.reference_format && <p className="hint">Исходный формат <code>{entry.reference_format}</code></p>}
+        {entry.reference_id && <p className="hint">Исходное сообщение <code>{entry.reference_id}</code></p>}
+        {entry.recipient && <p>Получатель · {entry.recipient}</p>}
+        {entry.account && <p className="hint">Счёт · <code>{entry.account}</code></p>}
+        {entry.purpose && <p>Назначение · {entry.purpose}</p>}
         {entry.amount && <p className="mx-amount">{money(entry.amount, entry.currency)}</p>}
+        {entry.status_counts?.map(({ status, count }, index) =>
+          <p key={index}>{mxStatusLabels[status] ?? 'Код статуса MX'} · {status} · {count}</p>)}
         {entry.reasons?.map((reason, reasonIndex) => <p key={reasonIndex}>Причина по MX · {reason}</p>)}
       </section>)}
   </section>;
 }
 
-function ProgressiveAnswer({ text, animate }: { text: string; animate: boolean }) {
+function ProgressiveAnswer({ text, animate, onComplete }: { text: string; animate: boolean; onComplete: () => void }) {
+  const completion = useRef(onComplete);
   const [offset, setOffset] = useState(animate ? 0 : text.length);
   useEffect(() => {
     if (!animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       setOffset(text.length);
+      completion.current();
       return;
     }
-    const characters = Array.from(text);
+    const characters = typeof Intl.Segmenter === 'function'
+      ? Array.from(new Intl.Segmenter('ru').segment(text), part => part.segment) : Array.from(text);
+    let end = 0;
+    const offsets = characters.map(character => end += character.length);
     const start = performance.now();
-    const delay = Math.min(20, 2200 / Math.max(1, characters.length));
+    const delay = Math.min(22, 2400 / Math.max(1, offsets.length));
     let frame = 0;
     function reveal(now: number) {
-      const count = Math.min(characters.length, 1 + Math.floor((now - start) / delay));
-      setOffset(characters.slice(0, count).join('').length);
-      if (count < characters.length) frame = requestAnimationFrame(reveal);
+      const count = Math.min(offsets.length, 1 + Math.floor((now - start) / delay));
+      setOffset(offsets[count - 1] ?? 0);
+      if (count < offsets.length) frame = requestAnimationFrame(reveal);
+      else completion.current();
     }
     frame = requestAnimationFrame(reveal);
     return () => cancelAnimationFrame(frame);
   }, [text, animate]);
-  return <p className="answer-text" aria-live={offset === text.length ? 'polite' : 'off'}>{text.slice(0, offset)}</p>;
+  return <p className="answer-text" aria-live="polite" aria-busy={offset < text.length}>{text.slice(0, offset)}</p>;
 }
 
-async function readVoiceResponse(response: Response, onPartial: (text: string) => void): Promise<string> {
+async function readVoiceResponse(
+  response: Response, onPartial: (text: string) => void, onStage: (stage: VoiceStage) => void,
+): Promise<string> {
   if (!response.ok || !response.headers.get('content-type')?.includes('application/x-ndjson')) {
     const data = await response.json();
     if (response.ok && typeof data.text === 'string') return data.text;
@@ -152,6 +246,7 @@ async function readVoiceResponse(response: Response, onPartial: (text: string) =
         const event = JSON.parse(line);
         if (event.type === 'final') return event.text;
         if (event.type === 'partial') onPartial(event.text);
+        if (event.type === 'status' && Object.hasOwn(voiceStages, event.stage)) onStage(event.stage);
         if (event.type === 'error') throw new Error(event.detail);
       }
     }
@@ -229,7 +324,8 @@ function PaymentCard({ run, payment, session, refresh }: { run: Run; payment: Pa
   const base = '/payments/' + encodeURIComponent(payment.id);
   const fields: [string, string][] = [
     ['Получатель', payment.recipient],
-    ['Счёт', payment.account],
+    ...(payment.recipient_account ? [['Счёт получателя', maskAccount(payment.recipient_account) ?? ''] as [string, string]] : []),
+    ['Счёт списания', maskAccount(payment.account) ?? payment.account],
     ['Назначение', payment.purpose],
     ['Сумма', money(payment.amount, payment.currency)],
     ['Комиссия', money(payment.fee, payment.currency)],
@@ -244,6 +340,12 @@ function PaymentCard({ run, payment, session, refresh }: { run: Run; payment: Pa
   const nextStep = run.next_step ?? run.bank_result?.next_step;
   const mxReceipts = run.bank_result?.receipts ?? run.bank_result?.mx_events ?? [];
   const reconHistory = run.bank_result?.reconciliation_history ?? [];
+  const accountCheck = payment.recipient_account_check;
+  const largeAmount = Number(payment.amount) >= 5000;
+  const policyWarnings = (payment.policy_checks ?? []).filter(check =>
+    check.reason && check.status !== 'PASS' && check.severity !== 'INFO');
+  const signature = run.trace?.slice().reverse().find(step => step.operation === 'POST /sign');
+  const signatureRejection = run.trace?.slice().reverse().find(step => step.operation === 'POST /sign rejected');
 
   async function act(action: () => Promise<void>) {
     setBusy(true); setError('');
@@ -261,11 +363,36 @@ function PaymentCard({ run, payment, session, refresh }: { run: Run; payment: Pa
   }, [error, active, challenge]);
 
   return <section className="payment" data-status={run.status} aria-label="Карточка платежа">
-    <div className="cardhead"><strong>Платёж</strong><span className="status" role="status">{run.bank_status ?? (
+    <div className="cardhead"><strong>Платёж</strong><span className="status" role="status">{active ? runLabels[run.status] : run.bank_status ?? (
       runLabels[run.status] ?? 'Статус уточняется'
     )}</span></div>
     <div className="money-summary"><span>{active ? 'К списанию с комиссией' : 'Сумма платежа с комиссией'}</span><strong>{money(payment.total, payment.currency)}</strong></div>
     <dl>{fields.map(([label, value]) => <React.Fragment key={label}><dt>{label}</dt><dd>{value}</dd></React.Fragment>)}</dl>
+    {accountCheck?.status === 'CHANGED' && <p className="recipient-warning">
+      Счёт получателя отличается от предыдущего. Подтвердите новые реквизиты у контрагента по известному вам номеру телефона.
+    </p>}
+    {accountCheck?.status === 'NO_HISTORY' && <p className="recipient-warning">
+      Новый получатель: в истории клиента ещё нет исполненных платежей этому контрагенту. Проверьте реквизиты перед подписью.
+    </p>}
+    {largeAmount && <p className="recipient-warning">
+      Крупная сумма: проверьте назначение и получателя перед подтверждением.
+    </p>}
+    {policyWarnings.map((check, index) => <p className="recipient-warning" key={check.rule_id ?? index}>
+      {check.rule_id ? `${check.rule_id}: ` : ''}{check.reason}
+    </p>)}
+    <details className="mx-details">
+      <summary>Объяснить платёж</summary>
+      {payment.created_at && <p>Черновик создан {formatTimestamp(payment.created_at)}.</p>}
+      <p>Получатель в банковском документе · {payment.recipient}</p>
+      {payment.document_id && <p>Банковский документ №{payment.document_id}</p>}
+      {accountCheck?.status === 'NO_HISTORY' && <p>В истории клиента ещё нет исполненных платежей этому получателю.</p>}
+      {accountCheck?.status === 'UNCHANGED' && <p>Счёт совпадает со счётом из предыдущего исполненного платежа.</p>}
+      {accountCheck?.status === 'CHANGED' && <p>Проверка обнаружила смену счёта. Предыдущий счёт · {accountCheck.previous_account}</p>}
+      {accountCheck?.source_document_id && <p>Документ для сравнения №{accountCheck.source_document_id}</p>}
+      {signature?.actor_id && <p>Подтверждение отправил подписант №{signature.actor_id}{signature.at ? ' · ' + formatTimestamp(signature.at) : ''}.</p>}
+      {signatureRejection && <p>Последняя ошибка подписи · {signatureRejection.outcome}</p>}
+      {active && <p>Черновик ожидает подтверждения.</p>}
+    </details>
     {documentDate && <p className="hint">Дата документа: {formatTimestamp(documentDate)}</p>}
     {signedAt && <p className="hint">Подписан {formatTimestamp(signedAt)}</p>}
     {!signedAt && run.confirmed_at && <p className="hint">Ответ на подпись получен {formatTimestamp(run.confirmed_at)}</p>}
@@ -324,7 +451,8 @@ function PaymentCard({ run, payment, session, refresh }: { run: Run; payment: Pa
         });
       }}>
         <label>SMS-код<input autoFocus required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} value={code} aria-describedby={challenge.demo_code ? 'otp-help-' + payment.id : undefined} onChange={event => setCode(event.target.value)} /></label>
-        {challenge.demo_code && <p className="hint" id={'otp-help-' + payment.id}>Тестовый код: {challenge.demo_code}. Действует 3 минуты.</p>}
+        {challenge.demo_code ? <p className="hint" id={'otp-help-' + payment.id}>Тестовый код: {challenge.demo_code}. Действует 5 минут.</p>
+          : <p className="hint">SMS с кодом отправлен{challenge.phone_masked ? ' на ' + challenge.phone_masked : ''}. Действует 5 минут.</p>}
         <div className="actions"><button disabled={busy}>Подписать и отправить</button><button className="plain" type="button" disabled={busy} onClick={() => {
           closeChallenge();
           requestAnimationFrame(() => challengeButton.current?.focus());
@@ -358,9 +486,9 @@ function App() {
   const recognizingDocument = documentReview?.status === 'reading';
   const [voiceRetry, setVoiceRetry] = useState<Blob>();
   const [partialVoice, setPartialVoice] = useState('');
+  const [voiceStage, setVoiceStage] = useState<VoiceStage>('uploading');
   const [spokenRun, setSpokenRun] = useState<string>();
-  const [localVoice, setLocalVoice] = useState<SpeechSynthesisVoice>();
-  const speech = useRef<SpeechSynthesisUtterance | null>(null);
+  const [speechLoading, setSpeechLoading] = useState(false);
   const speechAudio = useRef<HTMLAudioElement | null>(null);
   const animatedRuns = useRef(new Set<string>());
   const fileInput = useRef<HTMLInputElement>(null);
@@ -390,25 +518,8 @@ function App() {
     microphone.current?.getTracks().forEach(track => track.stop());
     speechAudio.current?.pause();
   }, []);
-  useEffect(() => {
-    if (!('speechSynthesis' in window)) return;
-    const synth = window.speechSynthesis;
-    function loadVoice() {
-      setLocalVoice(synth.getVoices().find(voice => voice.localService && /^ru\b/i.test(voice.lang.replace('_', '-'))));
-    }
-    loadVoice();
-    synth.addEventListener('voiceschanged', loadVoice);
-    return () => {
-      synth.removeEventListener('voiceschanged', loadVoice);
-      if (speech.current) synth.cancel();
-    };
-  }, []);
 
   function stopSpeech() {
-    if (speech.current) {
-      speech.current = null;
-      window.speechSynthesis.cancel();
-    }
     if (speechAudio.current) {
       const audio = speechAudio.current;
       speechAudio.current = null;
@@ -417,6 +528,7 @@ function App() {
       audio.load();
     }
     setSpokenRun(undefined);
+    setSpeechLoading(false);
   }
 
   function speak(run: Run) {
@@ -424,39 +536,23 @@ function App() {
     stopSpeech();
     if (wasPlaying) return;
     setSpokenRun(run.run_id);
-    if (!localVoice) {
-      const audio = new Audio('/runs/' + encodeURIComponent(run.run_id) + '/speech');
-      speechAudio.current = audio;
-      const finished = () => {
-        if (speechAudio.current === audio) stopSpeech();
-      };
-      const failed = () => {
-        if (speechAudio.current !== audio) return;
-        finished();
-        setError('Не удалось озвучить ответ.');
-      };
-      audio.onended = finished;
-      audio.onerror = failed;
-      void audio.play().catch(failed);
-      return;
-    }
-    const utterance = new SpeechSynthesisUtterance(run.answer);
-    utterance.voice = localVoice;
-    utterance.lang = localVoice.lang;
-    utterance.rate = 1.08;
+    setSpeechLoading(true);
+    const audio = new Audio('/runs/' + encodeURIComponent(run.run_id) + '/speech');
+    speechAudio.current = audio;
     const finished = () => {
-      if (speech.current !== utterance) return;
-      speech.current = null;
-      setSpokenRun(undefined);
+      if (speechAudio.current === audio) stopSpeech();
     };
-    utterance.onend = finished;
-    utterance.onerror = () => {
-      if (speech.current !== utterance) return;
+    const failed = () => {
+      if (speechAudio.current !== audio) return;
       finished();
       setError('Не удалось озвучить ответ.');
     };
-    speech.current = utterance;
-    window.speechSynthesis.speak(utterance);
+    audio.onended = finished;
+    audio.onerror = failed;
+    audio.onplaying = () => {
+      if (speechAudio.current === audio) setSpeechLoading(false);
+    };
+    void audio.play().catch(failed);
   }
 
   function merge(next: Run) {
@@ -568,8 +664,10 @@ function App() {
 
   async function recognize(file: File) {
     if (!session || busy || recording || requestingMicrophone || transcribing || recognizingDocument) return;
-    if (file.size > 8 * 1024 * 1024) {
-      setDocumentReview({ status: 'failed', name: file.name, error: 'Файл слишком большой. Максимум 8 МБ.' });
+    const mx = /\.(?:xml|mx)$/i.test(file.name);
+    const maxBytes = mx ? 65_536 : 8 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setDocumentReview({ status: 'failed', name: file.name, error: mx ? 'MX-файл превышает лимит 64 КБ.' : 'Файл слишком большой. Максимум 8 МБ.' });
       return;
     }
     setDocumentReview({ status: 'reading', name: file.name });
@@ -590,7 +688,7 @@ function App() {
 
   async function transcribe(blob: Blob) {
     if (!session) return;
-    setTranscribing(true); setError('');
+    setTranscribing(true); setVoiceStage('uploading'); setError('');
     const form = new FormData();
     form.append('file', blob, 'voice');
     try {
@@ -598,7 +696,7 @@ function App() {
         method: 'POST', credentials: 'same-origin',
         headers: { 'X-CSRF-Token': session.csrf, Accept: 'application/x-ndjson' }, body: form,
       });
-      const text = (await readVoiceResponse(response, setPartialVoice)).trim();
+      const text = (await readVoiceResponse(response, setPartialVoice, setVoiceStage)).trim();
       setVoiceRetry(undefined);
       if (text) {
         setDraft(prev => (prev.trim() ? `${prev.trim()} ${text}` : text).slice(0, 4000));
@@ -623,6 +721,7 @@ function App() {
       return;
     }
     setError('');
+    setPartialVoice('');
     stopSpeech();
     setRequestingMicrophone(true);
     try {
@@ -663,17 +762,25 @@ function App() {
     }
   }
 
-  async function send(message: string, parent?: string) {
+  async function send(message: string, parent?: string, choiceId?: string) {
     if (!session || busy || recording || requestingMicrophone || transcribing || recognizingDocument || !message.trim()) return;
     const independentRequest = prompts.some(prompt => prompt.message === message) ||
       /^(?:сколько денег|(?:проверь|покажи) баланс|найди (?:операцию|платёж|последн)|хватит ли денег|спиши|списать|удали|заплати|оплати|переведи|(?:нужно|надо|хочу) перевести|повтори (?:последний )?плат[её]ж (?:ООО|ИП|ЗАО|ОАО|ЧУП|УП|за))/iu.test(message.trim());
-    const continuation = parent ?? (independentRequest ? undefined : latest);
+    const lastRun = runs.at(-1);
+    const explanation = /^\s*(?:почему|объясни|поясни)/iu;
+    const lastRequest = runs.slice(firstInDialog).reverse().find(run => !explanation.test(run.message ?? ''));
+    const continuation = parent ?? (independentRequest ? undefined
+      : lastRun?.message && explanation.test(lastRun.message) && !explanation.test(message)
+        ? lastRequest?.run_id ?? latest
+        : latest);
     if (!retry.current || retry.current.message !== message || retry.current.continuation !== continuation) {
       retry.current = { message, continuation, key: crypto.randomUUID() };
     }
     setBusy(true); setError('');
     try {
-      const result = await mutate<{ run_id: string }>(session, '/chat', { message, continuation_id: continuation }, 'POST', { 'Idempotency-Key': retry.current.key });
+      const result = await mutate<{ run_id: string }>(session, '/chat', {
+        message, continuation_id: continuation, ...(choiceId ? { choice_id: choiceId } : {}),
+      }, 'POST', { 'Idempotency-Key': retry.current.key });
       animatedRuns.current.add(result.run_id);
       await refresh(result.run_id); retry.current = null; setDraft('');
     } catch (e) { setError((e as Error).message); setDraft(message); }
@@ -730,19 +837,28 @@ function App() {
         {historyState === 'ready' && !visibleRuns.length && <div className="welcome"><p>Запросы и результаты появятся здесь.</p></div>}
         {visibleRuns.map(run => <article key={run.run_id} className="turn" ref={run.run_id === latest ? latestTurn : null}>
           {run.message && <p className="user-message">{run.message}</p>}
+          {!!run.plan?.length && <ol className="run-plan" aria-label="План запроса">
+            {run.plan.map(step => <li key={step.id} data-status={step.status}>
+              <span>{step.label}</span><small>{planStatusLabels[step.status]}</small>
+            </li>)}
+          </ol>}
           <div className="answer">
             {!run.payment && <p className="run-status" role="status"><span className="status">{run.status === 'working' && run.activity
               ? activityLabels[run.activity] : runLabels[run.status] ?? 'Статус уточняется'}</span></p>}
             {run.status !== 'working' && (!run.payment || run.answer !== run.bank_status) &&
-              <ProgressiveAnswer key={run.answer} text={run.answer} animate={animatedRuns.current.has(run.run_id) && !run.payment && !run.forecast} />}
+              <ProgressiveAnswer key={run.answer} text={run.answer}
+                animate={animatedRuns.current.has(run.run_id) && !run.payment && !run.forecast}
+                onComplete={() => animatedRuns.current.delete(run.run_id)} />}
             {!pendingStatuses.includes(run.status) && <button type="button" className="text-button listen"
               onClick={() => speak(run)} disabled={recording || requestingMicrophone} aria-pressed={spokenRun === run.run_id}>
               {spokenRun === run.run_id ? 'Остановить озвучивание' : 'Прослушать ответ'}
             </button>}
+            {spokenRun === run.run_id && speechLoading && <p className="hint" role="status">Готовим озвучивание…</p>}
+            {!run.payment && !run.forecast && run.bank_result?.operation === 'Balance' && <BalanceSummary bank={run.bank_result} />}
             {!run.payment && run.next_step && run.next_step !== run.answer && <p className="hint">{run.next_step}</p>}
             {offline.includes(run.run_id) && pendingStatuses.includes(run.status) && <small role="status">Восстанавливаем соединение…</small>}
             {!!run.choices?.length && <div className="choices" role="group" aria-label="Варианты выбора">{run.choices.map((choice, idx) =>
-              <button className="plain choice" disabled={busy} key={choice.id ?? choice.label ?? idx} onClick={() => void send(choice.message ?? choice.label, run.run_id)}>
+              <button className="plain choice" disabled={busy} key={choice.id ?? choice.label ?? idx} onClick={() => void send(choice.message ?? choice.label, run.run_id, choice.id)}>
                 <span>{choice.label}</span>
                 {choice.id && !choice.label.includes(choice.id) && <code className="choice-id">{choice.id}</code>}
               </button>)}</div>}
@@ -756,6 +872,11 @@ function App() {
                 {source.amount != null ? money(source.amount, source.currency ?? 'BYN') : ''}
               </p>}
               {source.purpose && <p>{source.purpose}</p>}
+              {source.type === 'transaction' && <button type="button" className="plain" disabled={busy}
+                onClick={() => void send(`Объясни операцию ${source.id}`, run.run_id)}>Объяснить операцию</button>}
+              {source.type === 'rule' && (source.version || source.source_ref) && <p className="hint">
+                {[source.version && `${source.id} · версия ${source.version}`, source.source_ref].filter(Boolean).join(' · ')}
+              </p>}
               {(source.operation || source.step_id) && <p className="hint">
                 {source.operation && <span>Операция: {source.operation} </span>}
                 {source.step_id && <button type="button" className="text-button source-link" onClick={() => {
@@ -775,6 +896,8 @@ function App() {
               <div className="money-summary forecast-summary">
                 <div><span>Плановые списания</span><strong>{money(run.forecast.outgoing, run.forecast.currency)}</strong></div>
                 <div><span>Прогноз остатка</span><strong>{money(run.forecast.expected, run.forecast.currency)}</strong></div>
+                {run.forecast.shortfall_amount && !/^0(?:\.0+)?$/.test(run.forecast.shortfall_amount) &&
+                  <div><span>Не хватает</span><strong>{money(run.forecast.shortfall_amount, run.forecast.currency)}</strong></div>}
               </div>
               <dl>
                 {([['Текущий остаток', run.forecast.balance], ['Поступления', run.forecast.incoming]]).map(([label, value]) =>
@@ -785,16 +908,36 @@ function App() {
               {!!run.forecast.sources?.length && <p className="hint">Расчёт использует банковский остаток и известные будущие операции. Источники показаны выше.</p>}
             </section>}
             {run.payment && <PaymentCard key={run.payment.id + ':' + run.payment.version} run={run} payment={run.payment} session={session} refresh={() => refresh(run.run_id)} />}
-            {(!!run.trace?.length || (run.trace_id && ['working', 'submitting'].includes(run.status))) && <div className="explain">
+            {(!!run.trace?.length || !!run.stages?.length || (run.trace_id && ['working', 'submitting'].includes(run.status))) && <div className="explain">
               <details id={'trace-' + run.run_id} open={['working', 'submitting'].includes(run.status)}>
                 <summary>Шаги запроса{turnSteps(run).length ? ` (${turnSteps(run).length})` : ''}</summary>
+                {!!run.stages?.length && <ol className="run-stages" aria-label="Статусы запроса">{run.stages.map((stage, index) =>
+                  <li key={index}><strong>{stageLabels[stage.code] ?? stage.code}</strong>
+                    {stage.at && <time dateTime={stage.at}>{formatTimestamp(stage.at)}</time>}</li>)}</ol>}
                 {!!run.trace?.length && <ol>{turnSteps(run).map((step, index, steps) => <li key={index} id={step.step_id && steps.findIndex(candidate => candidate.step_id === step.step_id) === index ? `step-${run.run_id}-${step.step_id}` : undefined}>
                   <strong>{traceLabels[step.operation] ?? step.operation}</strong>
+                  {step.purpose && <span className="hint">{step.purpose}</span>}
                   <span>{step.outcome?.startsWith("Шаг ") && traceLabels[step.operation] ? "" : step.outcome}</span>
+                  {step.arguments && <code className="trace-arguments">{compactArguments(step.arguments)}</code>}
+                  {!!step.rule_ids?.length && <span className="hint">Правила: {step.rule_ids.join(', ')}</span>}
+                  {(step.actor || step.duration_ms != null) && <small className="hint">
+                    {[step.actor && `Участник: ${auditActorLabels[step.actor] ?? step.actor}`,
+                      step.duration_ms != null && `Длительность: ${step.duration_ms} мс`].filter(Boolean).join(' · ')}
+                  </small>}
                   {step.at && <time dateTime={step.at}>{formatTimestamp(step.at)}</time>}
                 </li>)}</ol>}
                 <small>ID трассировки <code>{run.trace_id}</code></small>
               </details>
+              {!!run.audit?.length && <details className="mx-details audit">
+                <summary>Аудит операции ({run.audit.length})</summary>
+                <ol>{run.audit.map((entry, index) => <li key={index}>
+                  <strong>{auditActorLabels[entry.actor ?? ''] ?? entry.actor ?? 'Система'}</strong>
+                  <span> · {entry.action}</span>
+                  {entry.at && <time dateTime={entry.at}> · {formatTimestamp(entry.at)}</time>}
+                  {!!entry.rule_ids?.length && <span className="hint"> · правила {entry.rule_ids.join(', ')}</span>}
+                  {entry.details && Object.keys(entry.details).length > 0 && <code className="trace-arguments">{compactArguments(entry.details)}</code>}
+                </li>)}</ol>
+              </details>}
               <button className="plain" disabled={busy} onClick={() => void send('Почему ты так решил?', run.run_id)}>Почему?</button>
             </div>}
           </div>
@@ -811,7 +954,8 @@ function App() {
             <strong>{documentReview.name}</strong>
             <span className="status" role="status">{{
               reading: 'Читаем файл…', failed: 'Файл не прочитан',
-              ready: documentReview.status === 'ready' && documentReview.mx ? 'MX проверен по схеме' : 'Готов к проверке реквизитов',
+              ready: documentReview.status === 'ready' && documentReview.mx
+                ? (documentReview.mx.warnings?.length ? 'MX требует сверки' : 'MX проверен по схеме') : 'Готов к проверке реквизитов',
               inserted: 'Реквизиты в сообщении',
             }[documentReview.status]}</span>
             {documentReview.status !== 'reading' && <button type="button" className="text-button" onClick={() => setDocumentReview(undefined)}>Убрать файл</button>}
@@ -840,7 +984,7 @@ function App() {
           </>}
         </section>}
         {(busy || transcribing || recording || requestingMicrophone) && <p className="hint" role="status">
-          {requestingMicrophone ? 'Ожидаем доступ к микрофону…' : recording ? 'Идёт запись голоса…' : transcribing ? 'Распознаём речь…' : 'Отправляем запрос…'}
+          {requestingMicrophone ? 'Ожидаем доступ к микрофону…' : recording ? 'Идёт запись голоса…' : transcribing ? voiceStages[voiceStage] : 'Отправляем запрос…'}
         </p>}
         {partialVoice && <p className="voice-preview">{partialVoice}</p>}
         <form className="composer" onSubmit={event => { event.preventDefault(); void send(draft.trim()); }}>

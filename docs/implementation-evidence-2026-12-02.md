@@ -1,6 +1,6 @@
 # BBAgent implementation evidence · 2 December 2026
 
-The acceptance runs used an isolated Compose project with PostgreSQL, Kafka, RabbitMQ, Keycloak, Web BFF, Coordinator and worker, Bank, Knowledge and the modified Agent. The working tree extended commit 01c1434. Previously built service images were used with the changed files mounted and the Agent rebuilt. The text stack started without Whisper.
+The earlier acceptance runs described in this section used an isolated Compose project with PostgreSQL, Kafka, RabbitMQ, Keycloak, Web BFF, Coordinator and worker, Bank, Knowledge and the modified Agent. The working tree extended commit 01c1434. Previously built service images were used with the changed files mounted and the Agent rebuilt. The text stack started without Whisper. This historical record is retained for traceability; the current component and FakeLLM evidence is below.
 
 Live inference used Qwen3.5-2B Q4_K_M under llama.cpp b12904 at temperature 0 with JSON Schema output. The GGUF SHA-256 was aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223. The Agent's known-operation routing and explanations use bank data in code. The live model produced the balance answer. Free-form interpretation beyond the verified prompts remains a separate qualification check. These results qualify the recorded scenarios in this configuration.
 
@@ -31,6 +31,10 @@ The archive is loaded before running these checks. The S4 and S7 control fixture
 | Bank 500 | The simulated 500 was triggered on the actual Balance command and the chat gave a retry option. | 454f5ab4-034d-4578-9430-bbbc0cefb7c0 |
 | Explain bank 500 | The response identified the unavailable bank and the attempted account and balance read. | c0a730e4-a9cf-4799-b197-7b357cd1e56f |
 
-Component verification passed 242 Agent tests, 48 Bank tests, 22 Coordinator tests, 10 Web BFF tests and seven fixture-driven Playwright tests. The Bank suite also checked source-document integrity and a second seed with a changed amount through the same consumer contract. PostgreSQL-backed service checks used a separate disposable database. Compose configuration, the Web build and lint checks on changed Python files passed.
+Component verification passed 258 Agent tests, 50 Bank tests, 28 Coordinator tests, 20 Knowledge tests and 16 Web BFF tests (1 integrated test skipped without the real stack). The Bank suite also checked source-document integrity and a second seed with a changed amount through the same consumer contract. PostgreSQL-backed service checks used a separate disposable database. Compose configuration and the Web build passed. The Playwright demo/fixture suite passed all 10 scenarios in Chromium.
+
+The isolated Compose FakeLLM acceptance passed all 11 cases, including S1, S2, S3, S6, S7, S8 repeat with signing, S9 and S13. `release_acceptance.py` recorded p50 2,158 ms and p95 8,626 ms for the case set on the local Windows host, with the expected bank state and source IDs. S4 signing remains covered by the Bank/Coordinator/BFF component suites. These results qualify the FakeLLM contour; the exact defense GGUF and Gate D rehearsal remain separate gates.
+
+The current requirement ledger is in the [evidence index](evidence-index.md). Re-run the [acceptance runbook](acceptance-runbook.md) on the exact defense commit before publishing a release result.
 
 Full release sign-off still requires the exact defense build on the defense machine, the remaining internal scenario variants, all post-scenario explanations and measured latency on that build. Use the plan's checklist for those gates. [Technical completion and acceptance plan](technical-completion-and-acceptance-plan.md)

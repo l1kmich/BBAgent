@@ -40,6 +40,7 @@ async def create_user_endpoint(
     result = await case.execute(
         username=data["username"],
         email=data["email"],
+        phone=data["phone"],
         password=data["password"],
         first_name=data.get("firstName"),
         last_name=data.get("lastName"),

@@ -101,6 +101,7 @@ class UpdateMeCase:
     async def execute(self, user_id: str, new_payload: dict) -> None:
         user = await self._show_row_user_port.execute(user_id)
 
+        phone = new_payload.pop("phone", None)
         fields_name = ("username", "email", "firstName", "lastName", "attributes")
         for field_name in fields_name:
             if field_name not in new_payload:
@@ -108,6 +109,10 @@ class UpdateMeCase:
                     new_payload[field_name] = user.get(field_name, {})
                 else:
                     new_payload[field_name] = user.get(field_name, None)
+        if phone is not None:
+            attributes = dict(new_payload.get("attributes") or {})
+            attributes["phone"] = [phone]
+            new_payload["attributes"] = attributes
 
         await self._update_current_port.execute(user_id, new_payload)
 

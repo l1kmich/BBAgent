@@ -156,6 +156,7 @@ def test_worker_fails_immediately_on_401_and_400(session_factory, settings) -> N
         step_id = f"run-r1-s{idx}"
         if idx == 2:
             with session_factory() as session, session.begin():
+                session.get(RunRecord, "run-r1").current_step_id = step_id
                 session.add(
                     StepRecord(
                         step_id=step_id,

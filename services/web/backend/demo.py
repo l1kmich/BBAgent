@@ -47,7 +47,8 @@ def run_demo(message, balance, previous):
                                     "gaps": ["Подтверждённых данных о будущих поступлениях нет."]})
     if "баланс" in query or "сколько" in query or "остаток" in query:
         return result(f"Доступно {balance:.2f} BYN на расчётном счёте.",
-                      ("GET /balance", f"{balance:.2f} BYN"))
+                      ("GET /balance", f"{balance:.2f} BYN"),
+                      bank_result={"operation": "Balance", "available": f"{balance:.2f}", "currency": "BYN"})
     repeat = "повтор" in query
     payment = repeat or any(word in query for word in ("оплати", "перевед", "заплати", "подготовь платёж"))
     search = payment or any(word in query for word in ("найди", "операци", "выписк", "транзакц"))

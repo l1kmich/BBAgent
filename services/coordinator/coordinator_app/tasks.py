@@ -4,19 +4,20 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
 from uuid import uuid4
 
 import httpx
 from pydantic import ValidationError
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, sessionmaker
 
 from .audit import emit_audit_log
 from .celery_app import celery_app
 from .config import Settings, get_settings
 from .db import create_session_factory
-from .models import OutboxEvent, StepRecord, utcnow
+from .models import AgentAttempt, OutboxEvent, RunRecord, StepRecord, utcnow
 from .schemas import (
     AgentErrorResponse,
     StepRequest,
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 
 RETRYABLE_HTTP_STATUSES = frozenset({502, 503, 504})
 NON_RETRYABLE_HTTP_STATUSES = frozenset({400, 401, 403, 404, 422})
+ATTEMPT_UNITS = 35000
 
 _DEFAULT_SESSION_FACTORY: sessionmaker[Session] | None = None
 
@@ -112,6 +114,42 @@ def execute_step(
     """Read step context from DB, call Agent POST /steps, persist decision + outbox once."""
     cfg = settings or get_settings()
     factory = session_factory or _get_default_session_factory()
+    with factory() as lease, lease.begin():
+        if not lease.scalar(select(func.pg_try_advisory_xact_lock(func.hashtextextended(step_id, 0)))):
+            return {"status": "in_progress", "step_id": step_id}
+        return _execute_step(step_id, factory, cfg, http_client, sleep_fn)
+
+
+def _reserve_attempt(
+    factory: sessionmaker[Session], request: StepRequest, cfg: Settings,
+) -> tuple[float, str, int]:
+    with factory() as session, session.begin():
+        run = session.get(RunRecord, request.run_id, with_for_update=True)
+        if run is None or run.state != "RUNNING" or run.current_step_id != request.step_id:
+            return 0, "inactive_step", 0
+        remaining = (run.created_at + timedelta(seconds=cfg.run_deadline_seconds) - utcnow()).total_seconds()
+        if remaining <= 1:
+            return 0, "run_deadline", 0
+        count = session.scalar(select(func.count()).select_from(AgentAttempt)
+                               .where(AgentAttempt.step_id == request.step_id))
+        if count >= 1 + cfg.agent_max_retries:
+            return 0, "retry_budget", 0
+        allocated = session.scalar(select(func.coalesce(func.sum(AgentAttempt.units), 0))
+                                   .where(AgentAttempt.run_id == run.run_id))
+        if allocated + ATTEMPT_UNITS > cfg.max_run_model_units:
+            return 0, "model_budget", 0
+        session.add(AgentAttempt(step_id=request.step_id, number=count + 1,
+                                 run_id=run.run_id, units=ATTEMPT_UNITS))
+        return min(cfg.agent_timeout_seconds, remaining - 1), "", count + 1
+
+
+def _execute_step(
+    step_id: str,
+    factory: sessionmaker[Session],
+    cfg: Settings,
+    http_client: httpx.Client | None,
+    sleep_fn: Callable[[float], None],
+) -> dict[str, Any]:
 
     with factory() as session:
         step = session.get(StepRecord, step_id)
@@ -143,12 +181,17 @@ def execute_step(
     try:
         max_attempts = 1 + cfg.agent_max_retries
         for attempt in range(max_attempts):
+            timeout, stop_code, attempt_number = _reserve_attempt(factory, step_request, cfg)
+            if not timeout:
+                last_code = stop_code
+                last_retryable = stop_code == "run_deadline"
+                break
             try:
                 response = client.post(
                     url,
                     json=request_body,
-                    headers=headers,
-                    timeout=cfg.agent_timeout_seconds,
+                    headers=headers | {"X-Step-Timeout-Ms": str(max(1, int(timeout * 1000) - 250))},
+                    timeout=timeout,
                 )
             except httpx.TimeoutException:
                 last_code = "model_timeout"
@@ -199,6 +242,10 @@ def execute_step(
                     break
 
                 with factory() as session, session.begin():
+                    consumed = response.headers.get("X-Model-Units", "")
+                    if consumed.isascii() and consumed.isdecimal() and len(consumed) <= 5:
+                        reservation = session.get(AgentAttempt, (step_id, attempt_number))
+                        reservation.units = int(consumed)
                     persisted = _persist_step_outcome(
                         session,
                         step_id=step_id,
@@ -237,9 +284,9 @@ def execute_step(
                 break
 
             if response.status_code in RETRYABLE_HTTP_STATUSES:
-                code, _ = _extract_error(response, f"http_{response.status_code}")
+                code, retryable = _extract_error(response, f"http_{response.status_code}")
                 last_code = code
-                last_retryable = True
+                last_retryable = retryable
                 logger.warning(
                     "Retryable Agent error status=%s code=%s step_id=%s trace_id=%s attempt=%s/%s",
                     response.status_code,
@@ -249,7 +296,7 @@ def execute_step(
                     attempt + 1,
                     max_attempts,
                 )
-                if attempt < max_attempts - 1:
+                if retryable and attempt < max_attempts - 1:
                     sleep_fn(cfg.agent_retry_backoff_seconds * (2**attempt))
                     continue
                 break

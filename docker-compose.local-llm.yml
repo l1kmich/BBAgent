@@ -1,0 +1,43 @@
+# Optional qualified local-model overlay for the BBAgent defense contour.
+#
+# Usage:
+#   set LOCAL_LLM_MODEL_DIR and LOCAL_LLM_MODEL_FILE (GGUF weights are not stored in git)
+#   docker compose -f docker-compose.yml -f docker-compose.local-llm.yml up --build -d --wait
+#
+# The model endpoint stays inside Compose: the Agent allowlist permits only
+# local_llm:8080 and the public OpenRouter key is intentionally empty.
+services:
+  local_llm:
+    image: ${LOCAL_LLM_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    command:
+      - -m
+      - /models/${LOCAL_LLM_MODEL_FILE:?Set LOCAL_LLM_MODEL_FILE to the GGUF file name}
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --ctx-size
+      - ${LOCAL_LLM_CONTEXT:-4096}
+      - --jinja
+    volumes:
+      - ${LOCAL_LLM_MODEL_DIR:-./models}:/models:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/health >/dev/null 2>&1 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  agent:
+    environment:
+      AGENT_LLM_PROVIDER: openai-compatible
+      AGENT_LLM_BASE_URL: http://local_llm:8080/v1
+      AGENT_LLM_ALLOWED_HOSTS: local_llm:8080
+      OPENROUTER_CHAT_MODEL: ${LOCAL_LLM_MODEL_ID:-local-model}
+      OPENROUTER_API_KEY: ""
+      AGENT_PUBLICATION_ENABLED: "false"
+      AGENT_VERIFIER_MODE: "OFF"
+    depends_on:
+      local_llm:
+        condition: service_healthy

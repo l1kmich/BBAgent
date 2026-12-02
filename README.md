@@ -54,26 +54,39 @@
 - Результаты инструментов считаются недоверенными данными (защита от prompt injection).
 - Синтетические данные, маскирование реквизитов в логах, журнал аудита.
 
-## Запуск текстового стенда
+## Запуск синтетического стенда
 
-Из корня репозитория запустите `docker compose up -d --build --wait web coordinator_worker` и откройте http://127.0.0.1:8000. Compose запускает зависимые сервисы и сценарный FakeLLM. Для прогона с рабочей моделью используются параметры защищённого контура. Голосовой сервис запускается отдельно командой `docker compose up -d --build voice`.
-
-Для теста с OpenRouter задайте `OPENROUTER_API_KEY` в локальном `.env` или окружении. Для фикстур организаторов сначала требуется их разрешение на внешнюю обработку. Используйте отдельную конфигурацию Compose для обоих сервисов.
+Скопируйте `.env.example` в `.env` и задайте секреты. Публичный `OPENROUTER_API_KEY` допустим только для синтетических данных; для данных организаторов используйте локальный контур из [runbook](docs/acceptance-runbook.md).
 
 ```sh
-docker compose -f docker-compose.yml -f docker-compose.openrouter.yml up -d --build --wait web coordinator_worker voice
+docker compose --env-file .env.example up -d --build --wait --wait-timeout 600
 ```
 
-В OpenRouter overlay чат по умолчанию использует `deepseek/deepseek-v4.1-flash-1017`, распознавание речи — `openai/whisper-large-v3`. Модели задаются через `OPENROUTER_CHAT_MODEL` и `OPENROUTER_STT_MODEL`. Обе интеграции требуют маршрут с Zero Data Retention. Подробности об отправляемых данных и защищённом запуске есть в [описании архитектуры](docs/production-architecture-and-llm-security.md#data-sent-to-inference-services).
+Откройте http://127.0.0.1:8000. Для изолированной приёмки с FakeLLM используйте overlay и порт 18000:
 
-[План приёмки](docs/technical-completion-and-acceptance-plan.md) · [Результаты сквозных проверок](docs/implementation-evidence-2026-12-02.md) · [Настройки рабочей модели](docs/production-architecture-and-llm-security.md)
+```sh
+docker compose --env-file .env.example -p bbagent-acceptance \
+  -f docker-compose.yml -f docker-compose.acceptance.yml up --build -d --wait --wait-timeout 600
+```
+
+[Runbook приёмки](docs/acceptance-runbook.md) · [Матрица доказательств](docs/evidence-index.md) · [Запуск и отчёт OpenRouter](docs/openrouter-acceptance.md) · [Защита данных](docs/production-architecture-and-llm-security.md)
 
 ## Документы
 
 - [Архитектура и требования](TEAM_SPEC.md) — полное ТЗ, сценарии, риски, план на 3 дня.
 - [Вопросы организаторам](questions_for_organizers.md) — открытые вопросы по заданию.
 
+## Покрытие
+
+Workflow `Component verification and coverage` собирает JaCoCo для Agent и XML-отчёты
+pytest-cov для Bank, Coordinator, Knowledge, Web BFF, Profile и Voice, затем
+загружает их в Codecov с отдельными флагами. Конфигурация находится в
+[`codecov.yml`](codecov.yml). Для загрузки добавьте `CODECOV_TOKEN` в
+GitHub → Settings → Secrets and variables → Actions.
+
 ## Статус
+
+На текущем дереве проходят: Agent 258 тестов, Bank 55, Coordinator 28, Knowledge 20, Web BFF 17, Profile 68, Voice 11, Playwright 10, сборка Web и конфигурация Compose. Изолированный Compose FakeLLM прошёл 11 из 11 приёмочных кейсов; p50 2,16 с, p95 8,63 с. Точная модель, SHA и ограничения Gate D фиксируются в [матрице доказательств](docs/evidence-index.md).
 
 Демостенд MX проводит синтетический платёж через АБС, BISS и банк получателя и показывает подтверждения, зачисление, возврат и сверку. Можно открыть карточку в браузере или проверить передачу событий через локальный Kafka. [Запуск и сценарии MX](services/bank/MX.md)
 

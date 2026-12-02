@@ -32,6 +32,7 @@ class _FakeProfile:
                 sign_limit="10000.00",
                 signature_level="FIRST",
                 can_sign=True,
+                phone="+375291112233",
             )
         raise BankError(401, "INVALID_ACCESS_TOKEN", "Invalid")
 

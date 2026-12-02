@@ -1,5 +1,4 @@
 import hashlib
-import logging
 import math
 import re
 from collections import Counter
@@ -10,9 +9,9 @@ from sqlalchemy.orm import Session
 
 from knowledge.config import settings
 from knowledge.contracts import RuleFragment, SearchRulesRequest, SearchRulesResponse
+from knowledge.embeddings import DIMENSIONS, MODEL_ID, embed_text, embedding_enabled
 from knowledge.models import Rule
 
-logger = logging.getLogger("knowledge.search")
 STOP_WORDS = {
     "а", "без", "быть", "в", "во", "для", "до", "если", "за", "и", "из", "или", "как", "когда",
     "на", "надо", "не", "но", "о", "об", "от", "по", "под", "при", "про", "с", "со", "так", "то",
@@ -61,15 +60,38 @@ def _rule_base():
     return select(Rule).where(Rule.approved.is_(True), Rule.status == "active")
 
 
-def _cosine_similarity(left: list[float], right: list[float]) -> float:
-    if len(left) != len(right) or not left:
-        return 0.0
-    dot = sum(float(a) * float(b) for a, b in zip(left, right, strict=True))
-    left_norm = math.sqrt(sum(float(value) ** 2 for value in left))
-    right_norm = math.sqrt(sum(float(value) ** 2 for value in right))
-    if left_norm == 0 or right_norm == 0:
-        return 0.0
-    return dot / (left_norm * right_norm)
+def vector_ready(session: Session) -> bool:
+    has_vector = session.scalar(
+        text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
+    )
+    if not has_vector:
+        return False
+    valid = case(
+        (func.jsonb_typeof(Rule.embedding) == "array",
+         func.jsonb_array_length(Rule.embedding) == DIMENSIONS),
+        else_=False,
+    )
+    active = _rule_base().with_only_columns(Rule.rule_id)
+    missing = active.where(Rule.embedding_model.is_distinct_from(MODEL_ID) | ~valid)
+    return bool(session.scalar(select(active.exists() & ~missing.exists())))
+
+
+def _semantic(session: Session, query: str, limit: int) -> list[tuple[Rule, float]] | None:
+    if not embedding_enabled() or not vector_ready(session):
+        return None
+    query_vector = embed_text(query, query=True)
+    if query_vector is None:
+        return None
+    distance = cast(cast(Rule.embedding, Text), Vector(DIMENSIONS)).cosine_distance(query_vector)
+    rows = session.execute(
+        _rule_base().add_columns(distance.label("distance"))
+        .where(Rule.embedding_model == MODEL_ID)
+        .order_by(distance, Rule.rule_id, Rule.version_seq.desc())
+        .limit(limit)
+    ).all()
+    return [(rule, 1.0 - float(value)) for rule, value in rows
+            if value is not None and math.isfinite(float(value))
+            and 1.0 - float(value) >= settings.embedding_min_similarity]
 
 
 def search_rules(session: Session, request: SearchRulesRequest) -> SearchRulesResponse:
@@ -79,7 +101,8 @@ def search_rules(session: Session, request: SearchRulesRequest) -> SearchRulesRe
         requested_version = request.requested_version
         if requested_version:
             stmt = stmt.where(Rule.version.in_(_version_candidates(requested_version)))
-            rule = session.scalar(stmt.order_by(Rule.version_seq.desc()).limit(1))
+            rule = session.scalar(stmt.order_by((Rule.version == requested_version).desc(),
+                                                Rule.version_seq.desc()).limit(1))
         else:
             rule = session.scalar(stmt.order_by(Rule.version_seq.desc()).limit(1))
         rules = [_fragment(rule, 1.0)] if rule else []
@@ -110,78 +133,29 @@ def search_rules(session: Session, request: SearchRulesRequest) -> SearchRulesRe
             reason="EMPTY_QUERY",
         )
 
-    query_vector = None
-    try:
-        from knowledge.embeddings import embed_text
+    semantic = _semantic(session, query, 10) if settings.search_mode != "lexical" else None
+    if settings.search_mode == "semantic" and semantic is not None:
+        selected = semantic[:request.limit]
+    else:
+        lexical = _lexical(session, query)
+        selected = (_hybrid(lexical, semantic) if semantic else lexical)[:request.limit]
+    return SearchRulesResponse(
+        command_id=request.command_id,
+        correlation_id=request.correlation_id,
+        run_id=request.run_id,
+        trace_id=request.trace_id,
+        rules=[_fragment(rule, score) for rule, score in selected],
+        reason=None if selected else "NO_CONFIRMED_SOURCE",
+    )
 
-        query_vector = embed_text(query)
-    except (ImportError, OSError, RuntimeError, ValueError) as exc:
-        logger.info("embedding_unavailable", extra={"reason_type": type(exc).__name__})
 
-    if query_vector is not None:
-        vector_extension_enabled = session.scalar(
-            text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
-        )
-        if vector_extension_enabled:
-            is_valid_vector = (
-                (Rule.embedding.is_not(None))
-                & (func.jsonb_typeof(Rule.embedding) == "array")
-                & (func.jsonb_array_length(Rule.embedding) == 384)
-            )
-            vector_value = case(
-                (is_valid_vector, cast(cast(Rule.embedding, Text), Vector(384))),
-                else_=None,
-            )
-            distance = vector_value.cosine_distance(query_vector)
-            rows = session.execute(
-                select(Rule, distance.label("distance"))
-                .where(
-                    Rule.approved.is_(True),
-                    Rule.status == "active",
-                    is_valid_vector,
-                )
-                .order_by(distance)
-                .limit(request.limit)
-            ).all()
-            scored = [
-                (rule, 1.0 - float(distance_value))
-                for rule, distance_value in rows
-                if distance_value is not None and not math.isnan(float(distance_value))
-            ]
-        else:
-            # The catalogue is intentionally small; keep semantic retrieval usable on plain PG.
-            candidates = session.scalars(_rule_base().where(Rule.embedding.is_not(None))).all()
-            scored = [
-                (rule, _cosine_similarity(query_vector, rule.embedding))
-                for rule in candidates
-                if rule.embedding
-            ]
-            scored.sort(key=lambda pair: -pair[1])
-            scored = scored[: request.limit]
-        if scored and scored[0][1] >= settings.embedding_min_similarity:
-            return SearchRulesResponse(
-                command_id=request.command_id,
-                correlation_id=request.correlation_id,
-                run_id=request.run_id,
-                trace_id=request.trace_id,
-                rules=[
-                    _fragment(rule, score)
-                    for rule, score in scored
-                    if score >= settings.embedding_min_similarity
-                ],
-            )
-
+def _lexical(session: Session, query: str) -> list[tuple[Rule, float]]:
     query_terms = Counter(tokens(query))
     if not query_terms:
-        return SearchRulesResponse(
-            command_id=request.command_id,
-            correlation_id=request.correlation_id,
-            run_id=request.run_id,
-            trace_id=request.trace_id,
-            rules=[],
-            reason="NO_CONFIRMED_SOURCE",
-        )
-    candidates = session.scalars(_rule_base()).all()
+        return []
+    candidates = session.scalars(
+        _rule_base().order_by(Rule.rule_id, Rule.version_seq.desc()).limit(1000)
+    ).all()
     scored_rules: list[tuple[Rule, float]] = []
     total_query_terms = sum(query_terms.values())
     for rule in candidates:
@@ -191,12 +165,18 @@ def search_rules(session: Session, request: SearchRulesRequest) -> SearchRulesRe
         if score >= 0.20:
             scored_rules.append((rule, score))
     scored_rules.sort(key=lambda pair: (-pair[1], pair[0].rule_id, -pair[0].version_seq))
-    selected = scored_rules[: request.limit]
-    return SearchRulesResponse(
-        command_id=request.command_id,
-        correlation_id=request.correlation_id,
-        run_id=request.run_id,
-        trace_id=request.trace_id,
-        rules=[_fragment(rule, score) for rule, score in selected],
-        reason=None if selected else "NO_CONFIRMED_SOURCE",
+    return scored_rules[:10]
+
+
+def _hybrid(
+    lexical: list[tuple[Rule, float]], semantic: list[tuple[Rule, float]]
+) -> list[tuple[Rule, float]]:
+    scores: dict[tuple[str, str], tuple[Rule, float]] = {}
+    for ranking in (lexical, semantic):
+        for rank, (rule, _) in enumerate(ranking, start=1):
+            key = (rule.rule_id, rule.version)
+            weight = 1 / (10 + rank)
+            scores[key] = (rule, scores.get(key, (rule, 0.0))[1] + weight)
+    return sorted(
+        scores.values(), key=lambda pair: (-pair[1], pair[0].rule_id, -pair[0].version_seq)
     )

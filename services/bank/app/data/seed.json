@@ -3719,6 +3719,45 @@
         "serviceType": "INTERNET_CLIENT",
         "isFavorite": false
       }
+    },
+    {
+      "client_id": 2000000020,
+      "document": {
+        "id": 20095253,
+        "docType": "PAYDOCBY",
+        "attributes": [
+          {"enumName": "PAYMENT_TYPE", "value": "1"},
+          {"enumName": "PAYMENT_URGENCY", "value": "21"},
+          {"enumName": "CHARGES_TYPE", "value": "1"},
+          {"enumName": "COMMON_COLUMNS_DOC_DATE", "value": "14.11.2026"},
+          {"enumName": "COMMON_COLUMNS_DOC_NUMBER", "value": "20261153"},
+          {"enumName": "COMMON_COLUMNS_CUSTOMER_UNP", "value": "791006979"},
+          {"enumName": "COMMON_COLUMNS_CUSTOMER_ACCOUNT", "value": "BY02BPSB30121962750139330010"},
+          {"enumName": "COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE", "value": "933"},
+          {"enumName": "COMMON_COLUMNS_CONTRAGENT", "value": "ООО Ромашка"},
+          {"enumName": "COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER", "value": "290000001"},
+          {"enumName": "COMMON_COLUMNS_CONTRAGENT_ACCOUNT", "value": "BY45BPSB30121962750139330099"},
+          {"enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_BIC", "value": "BPSBBY2X"},
+          {"enumName": "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE", "value": "112"},
+          {"enumName": "CONTRAGENT_BANK_NAME", "value": "ОАО 'СБЕР БАНК' Г.МИНСК"},
+          {"enumName": "COMMON_COLUMNS_AMOUNT", "value": "325.00"},
+          {"enumName": "PAYMENT_PURPOSE", "value": "Оплата упаковки"},
+          {"enumName": "COMMON_COLUMNS_DATE_RECEIVED", "value": "14.11.2026 10:15:10"},
+          {"enumName": "COMMON_COLUMNS_DATE_EXECUTION", "value": "14.11.2026 10:17:45"},
+          {"enumName": "COMMON_COLUMNS_DOC_REFERENCE", "value": "IFT0000020095253"}
+        ],
+        "status": {
+          "id": 17041,
+          "name": "Исполнен",
+          "businessDescription": null,
+          "iconName": "Success",
+          "statusColor": "#21A19A"
+        },
+        "customerCreatorId": 30700047,
+        "postClientCreatorId": 2000000020,
+        "serviceType": "INTERNET_CLIENT",
+        "isFavorite": false
+      }
     }
   ],
   "obligations": {

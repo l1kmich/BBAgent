@@ -26,6 +26,13 @@ class ContourAllowlistValidatorTest {
                 .hasMessageContaining("explicit opt-in");
 
         properties.setAllowOpenRouter(true);
+        assertThatThrownBy(() -> validator.validateAndResolve(properties))
+                .isInstanceOf(LlmUnavailableException.class)
+                .hasMessageContaining("loopback synthetic smoke profile");
+
+        properties.setSyntheticSmokeProfile(true);
+        assertThat(validator.validateAndResolve(properties))
+                .isEqualTo(URI.create("https://openrouter.ai/api/v1/chat/completions"));
         properties.setBaseUrl("http://openrouter.ai/api/v1");
         assertThatThrownBy(() -> validator.validateAndResolve(properties))
                 .isInstanceOf(LlmUnavailableException.class)

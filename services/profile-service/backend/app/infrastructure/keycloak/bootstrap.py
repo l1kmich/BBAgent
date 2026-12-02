@@ -11,6 +11,7 @@ from app.common.configs.keycloak import keycloak_config
 from app.common.enums.roles import RolesEnum
 
 BANK_PROFILE_ATTRIBUTES = (
+    "phone",
     "bank_client_id",
     "bank_user_id",
     "position_id",
@@ -52,6 +53,7 @@ SEED_USERS: tuple[SeedUserSpec, ...] = (
             RolesEnum.ULTIMA.value,
         ),
         attributes={
+            "phone": ["+375291112244"],
             "bank_client_id": ["2000000020"],
             "bank_user_id": ["30700048"],
             "position_id": ["1100000026"],
@@ -70,6 +72,7 @@ SEED_USERS: tuple[SeedUserSpec, ...] = (
             RolesEnum.STANDARD.value,
         ),
         attributes={
+            "phone": ["+375291112233"],
             "bank_client_id": ["2000000020"],
             "bank_user_id": ["30700047"],
             "position_id": ["1100000025"],
@@ -87,6 +90,7 @@ SEED_USERS: tuple[SeedUserSpec, ...] = (
             RolesEnum.FREE.value,
         ),
         attributes={
+            "phone": ["+375291112255"],
             "bank_client_id": ["2000000020"],
             "bank_user_id": ["30700049"],
             "position_id": ["1100000030"],

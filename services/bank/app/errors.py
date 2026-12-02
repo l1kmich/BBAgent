@@ -13,6 +13,9 @@ class BankError(Exception):
     status_code: int
     code: str
     message: str
+    rule_id: str | None = None
+    severity: str | None = None
+    details: dict | None = None
 
 
 def _status_phrase(status_code: int) -> str:
@@ -34,6 +37,9 @@ def error_response(request: Request, error: BankError) -> JSONResponse:
             "error": _status_phrase(error.status_code),
             "code": error.code,
             "message": error.message,
+            **({"rule_id": error.rule_id} if error.rule_id else {}),
+            **({"severity": error.severity} if error.severity else {}),
+            **({"details": error.details} if error.details else {}),
             "path": request.url.path,
         },
     )

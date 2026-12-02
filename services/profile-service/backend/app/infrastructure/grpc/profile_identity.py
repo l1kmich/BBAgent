@@ -175,6 +175,12 @@ class ProfileIdentityServicer(profile_identity_pb2_grpc.ProfileIdentityServicer)
                 grpc.StatusCode.PERMISSION_DENIED,
                 "Signer is missing the position_id profile attribute",
             )
+        phone = _attribute(attributes, "phone") or ""
+        if can_sign and not phone:
+            await context.abort(
+                grpc.StatusCode.PERMISSION_DENIED,
+                "Signer is missing the phone profile attribute",
+            )
         sign_limit = _attribute(attributes, "sign_limit") or ""
         if can_sign and not sign_limit:
             await context.abort(
@@ -210,6 +216,7 @@ class ProfileIdentityServicer(profile_identity_pb2_grpc.ProfileIdentityServicer)
             sign_limit=sign_limit,
             signature_level=_attribute(attributes, "signature_level") or "",
             can_sign=can_sign,
+            phone=phone,
         )
 
 

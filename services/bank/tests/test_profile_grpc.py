@@ -24,6 +24,7 @@ class FakeProfileIdentityServicer(profile_identity_pb2_grpc.ProfileIdentityServi
             sign_limit="5000.00",
             signature_level="FIRST",
             can_sign=True,
+            phone="+375291112233",
         )
 
 
@@ -51,5 +52,6 @@ def test_bank_resolves_identity_from_profile_service_over_grpc() -> None:
         assert identity.position_id == 1100000025
         assert identity.roles == frozenset({"CLIENT_ACCOUNTANT"})
         assert identity.can_sign is True
+        assert identity.phone == "+375291112233"
 
     asyncio.run(run())

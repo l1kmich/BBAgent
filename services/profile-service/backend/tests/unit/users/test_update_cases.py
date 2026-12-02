@@ -109,6 +109,23 @@ class TestUpdateMeCase:
 
     @pytest.mark.unit
     @pytest.mark.asyncio
+    async def test_update_me_stores_phone_in_attributes(
+        self,
+        mock_show_row_user_port,
+        mock_update_current_port,
+        update_me_case,
+        user_row,
+    ):
+        mock_show_row_user_port.execute.return_value = user_row
+
+        await update_me_case.execute("user-id", {"phone": "+375291112233"})
+
+        user_id, payload = mock_update_current_port.execute.await_args.args
+        assert user_id == "user-id"
+        assert payload["attributes"] == {"phone": ["+375291112233"]}
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
     async def test_update_me_changes_email_without_verification(
         self,
         mock_show_row_user_port,

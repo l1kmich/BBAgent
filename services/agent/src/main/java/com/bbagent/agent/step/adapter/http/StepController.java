@@ -1,5 +1,7 @@
 package com.bbagent.agent.step.adapter.http;
 
+import com.bbagent.agent.step.application.port.InferenceBudget;
+
 import com.bbagent.agent.step.contract.ActionType;
 import com.bbagent.agent.step.contract.ErrorCode;
 import com.bbagent.agent.step.contract.ErrorDetail;
@@ -64,6 +66,7 @@ final class StepController {
     @PostMapping(value = "/steps", produces = MediaType.APPLICATION_JSON_VALUE)
     ResponseEntity<?> step(@RequestHeader(name = "X-Service-Token", required = false) String token,
                            @RequestHeader(name = "X-Trace-Id", required = false) String traceHeader,
+                           @RequestHeader(name = "X-Step-Timeout-Ms", defaultValue = "120000") long timeoutMs,
                            @RequestHeader(name = "Content-Type", required = false) MediaType contentType,
                            @RequestBody(required = false) byte[] body) {
         if (token == null || token.isBlank()) {
@@ -117,8 +120,9 @@ final class StepController {
             return ResponseEntity.badRequest().body(ErrorResponse.of(code, "Invalid step request", traceId, stepId, details));
         }
 
-        try {
-            return ResponseEntity.ok(steps.decide(request));
+        try (InferenceBudget budget = InferenceBudget.open(Math.clamp(timeoutMs, 1, 120000))) {
+            var decision = steps.decide(request);
+            return ResponseEntity.ok().header("X-Model-Units", budget.usageHeader()).body(decision);
         } catch (LlmInvalidResponseException ex) {
             List<ErrorDetail> details = ex.getDetails().stream()
                     .map(detail -> new ErrorDetail(detail.field(), detail.reason()))

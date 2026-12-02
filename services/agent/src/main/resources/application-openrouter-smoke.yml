@@ -4,10 +4,10 @@ server:
 
 agent:
   llm:
-    provider: openai-compatible
+    provider: openrouter
     base-url: https://openrouter.ai/api/v1
     allowed-hosts: openrouter.ai:443
-    model: ${AGENT_LLM_MODEL:deepseek/deepseek-v4.1-flash-1017}
+    model: ${AGENT_LLM_MODEL:${OPENROUTER_CHAT_MODEL:deepseek/deepseek-v4.1-flash-1017}}
     api-key: ${AGENT_LLM_API_KEY:${OPENROUTER_API_KEY:}}
     timeout-ms: ${AGENT_LLM_TIMEOUT_MS:45000}
     response-format-type: ${AGENT_LLM_RESPONSE_FORMAT_TYPE:json_schema}

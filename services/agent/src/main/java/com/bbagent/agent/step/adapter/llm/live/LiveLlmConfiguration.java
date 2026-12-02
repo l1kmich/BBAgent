@@ -23,6 +23,9 @@ public class LiveLlmConfiguration {
         ObjectMapper objectMapper = objectMapperProvider.getIfAvailable(
                 () -> JsonMapper.builder().findAndAddModules().build()
         );
+        if ("openrouter".equalsIgnoreCase(properties.getProvider())) {
+            properties.enableOpenRouter();
+        }
         return LiveLlmClient.create(properties, objectMapper);
     }
 }

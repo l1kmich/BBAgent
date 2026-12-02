@@ -1,3 +1,6 @@
+from typing import Literal
+
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -11,8 +14,9 @@ class Settings(BaseSettings):
     kafka_commands_topic: str = "knowledge.commands"
     kafka_events_topic: str = "knowledge.events"
     kafka_group_id: str = "knowledge-service-v1"
-    embedding_model_path: str | None = None
-    embedding_min_similarity: float = 0.36
+    openrouter_api_key: SecretStr = SecretStr("")
+    search_mode: Literal["lexical", "semantic", "hybrid"] = "lexical"
+    embedding_min_similarity: float = Field(default=0.78, ge=0.0, le=1.0)
 
     def sqlalchemy_url(self) -> str:
         url = self.database_url

@@ -49,6 +49,7 @@ class LiveStepFlowTest {
 
     @DynamicPropertySource
     static void configureLiveClient(DynamicPropertyRegistry registry) {
+        registry.add("agent.publication.enabled", () -> false);
         registry.add("agent.llm.provider", () -> "openai-compatible");
         registry.add("agent.llm.base-url", () -> "http://127.0.0.1:" + PROVIDER.getAddress().getPort() + "/v1");
         registry.add("agent.llm.allowed-hosts", () -> "127.0.0.1");

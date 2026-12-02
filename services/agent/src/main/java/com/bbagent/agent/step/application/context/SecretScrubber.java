@@ -43,6 +43,11 @@ public final class SecretScrubber {
             "hmac_signature",
             "pin",
             "pin_code",
+            "cvv",
+            "cvc",
+            "cvv2",
+            "cvc2",
+            "card_security_code",
             "password",
             "passphrase",
             "authorization",
@@ -64,6 +69,8 @@ public final class SecretScrubber {
             "passphrase",
             "signature",
             "pin",
+            "cvv",
+            "cvc",
             "jwt",
             "credentials",
             "authorization"
@@ -98,6 +105,9 @@ public final class SecretScrubber {
     private static final Pattern BEARER_TOKEN_PATTERN = Pattern.compile(
             "(?i)(?<![a-zA-Z0-9])Bearer\\s+[A-Za-z0-9._\\-+/=]{8,}"
     );
+    private static final Pattern STANDALONE_SECRET_PATTERN = Pattern.compile(
+            "(?i)\\b(?:sk-[a-z0-9_-]{10,}|SYNTH_SECRET_[a-z0-9_-]+)"
+    );
     private static final Pattern INLINE_SECRET_PATTERN = Pattern.compile(
             "(?i)(?<![a-zA-Z0-9])"
                     + "(?:(?:[a-z0-9_]*_)?"
@@ -113,6 +123,9 @@ public final class SecretScrubber {
                     + "(?:_[a-z0-9_]+)?)"
                     + "\\s*[:=]\\s*(?:\"[^\"]*\"|'[^']*'|[^\\s,;}\\]\\)]+)"
     );
+    private static final Pattern SPOKEN_SECRET_PATTERN = Pattern.compile(
+            "(?iuU)\\b(?:CVV2?|CVC2?|ПИН(?:[\\h-]*код)?|(?:СМС|SMS)[\\h-]*код"
+                    + "|код\\h+из\\h+(?:СМС|SMS))\\h*[:=№#]?\\h*(?:\\d[\\h-]?){2,7}\\d\\b");
 
     public JsonNode scrubNode(JsonNode node) {
         if (node == null || node.isNull()) {
@@ -171,8 +184,9 @@ public final class SecretScrubber {
         }
         String scrubbed = PEM_PRIVATE_KEY_PATTERN.matcher(text).replaceAll(REDACTED_PLACEHOLDER);
         scrubbed = BEARER_TOKEN_PATTERN.matcher(scrubbed).replaceAll(REDACTED_PLACEHOLDER);
+        scrubbed = STANDALONE_SECRET_PATTERN.matcher(scrubbed).replaceAll(REDACTED_PLACEHOLDER);
         scrubbed = INLINE_SECRET_PATTERN.matcher(scrubbed).replaceAll(REDACTED_PLACEHOLDER);
-        return scrubbed;
+        return SPOKEN_SECRET_PATTERN.matcher(scrubbed).replaceAll(REDACTED_PLACEHOLDER);
     }
 
     private String normalizeKey(String rawKey) {

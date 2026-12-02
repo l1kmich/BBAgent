@@ -23,6 +23,18 @@ class LiveLlmConfigurationTest {
             .withConfiguration(AutoConfigurations.of(JacksonAutoConfiguration.class))
             .withUserConfiguration(LiveLlmConfiguration.class, FakeLlmClient.class);
 
+    @Test
+    void openRouterProviderPinsTheExternalEndpoint() {
+        baseRunner.withPropertyValues("agent.llm.base-url=https://override.invalid/v1",
+                        "agent.llm.allowed-hosts=override.invalid")
+                .run(context -> {
+                    var properties = context.getBean(LiveLlmProperties.class);
+                    assertThat(properties.getBaseUrl()).isEqualTo("https://openrouter.ai/api/v1");
+                    assertThat(properties.getAllowedHosts()).containsExactly("openrouter.ai:443");
+                    assertThat(properties.isAllowOpenRouter()).isTrue();
+                });
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"timeout-ms", "connect-timeout-ms"})
     void rejectsNonpositiveTimeoutOnStartup(String property) {
@@ -46,11 +58,11 @@ class LiveLlmConfigurationTest {
 
                     LiveLlmProperties properties = context.getBean(LiveLlmProperties.class);
                     assertThat(properties.getProvider()).isEqualTo("fake");
-                    assertThat(properties.getBaseUrl()).isEqualTo("http://localhost:11434/v1");
+                    assertThat(properties.getBaseUrl()).isEqualTo("https://openrouter.ai/api/v1");
                     assertThat(properties.getModel()).isEqualTo("fake-model");
                     assertThat(properties.getApiKey()).isEmpty();
                     assertThat(properties.getTimeoutMs()).isEqualTo(5000L);
-                    assertThat(properties.getAllowedHosts()).containsExactly("localhost", "127.0.0.1");
+                    assertThat(properties.getAllowedHosts()).containsExactly("openrouter.ai:443");
                 });
     }
 
@@ -62,12 +74,12 @@ class LiveLlmConfigurationTest {
             assertThat(context).doesNotHaveBean(FakeLlmClient.class);
 
             LiveLlmProperties properties = context.getBean(LiveLlmProperties.class);
-            assertThat(properties.getProvider()).isEqualTo("openai-compatible");
-            assertThat(properties.getBaseUrl()).isEqualTo("http://localhost:11434/v1");
-            assertThat(properties.getModel()).isEqualTo("local-model");
+            assertThat(properties.getProvider()).isEqualTo("openrouter");
+            assertThat(properties.getBaseUrl()).isEqualTo("https://openrouter.ai/api/v1");
+            assertThat(properties.getModel()).isEqualTo("qwen/qwen3.5-9b");
             assertThat(properties.getApiKey()).isEmpty();
-            assertThat(properties.getTimeoutMs()).isEqualTo(30_000L);
-            assertThat(properties.getAllowedHosts()).containsExactly("localhost", "127.0.0.1");
+            assertThat(properties.getTimeoutMs()).isEqualTo(24_000L);
+            assertThat(properties.getAllowedHosts()).containsExactly("openrouter.ai:443");
         });
     }
 

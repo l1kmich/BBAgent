@@ -63,7 +63,7 @@ class AgentApplicationTests {
         assertThat(environment.getProperty("spring.application.name")).isEqualTo("agent");
         assertThat(environment.getProperty("server.port")).isEqualTo("8080");
         assertThat(environment.getProperty("agent.llm.provider")).isEqualTo("fake");
-        assertThat(environment.getProperty("agent.llm.base-url")).isEqualTo("http://localhost:11434/v1");
+        assertThat(environment.getProperty("agent.llm.base-url")).isEqualTo("https://openrouter.ai/api/v1");
         assertThat(environment.getProperty("agent.llm.model")).isEqualTo("fake-model");
         assertThat(environment.getProperty("agent.llm.api-key")).isEmpty();
         assertThat(environment.getProperty("agent.llm.timeout-ms")).isEqualTo("5000");
@@ -72,12 +72,12 @@ class AgentApplicationTests {
         List<String> allowedHosts = Binder.get(environment)
                 .bind("agent.llm.allowed-hosts", Bindable.listOf(String.class))
                 .orElse(List.of());
-        assertThat(allowedHosts).containsExactly("localhost", "127.0.0.1");
+        assertThat(allowedHosts).containsExactly("openrouter.ai:443");
         log.debug("Verified test profile properties with {} allowed hosts", allowedHosts.size());
     }
 
     @Test
-    void baseApplicationYamlContainsExpectedPlaceholdersAndLocalDefaults() throws Exception {
+    void baseApplicationYamlContainsExpectedPlaceholdersAndOpenRouterDefaults() throws Exception {
         YamlPropertySourceLoader loader = new YamlPropertySourceLoader();
         List<PropertySource<?>> sources = loader.load("application", new ClassPathResource("application.yml"));
         assertThat(sources).isNotEmpty();
@@ -87,17 +87,17 @@ class AgentApplicationTests {
 
         assertThat(baseEnvironment.getProperty("spring.application.name")).isEqualTo("agent");
         assertThat(baseEnvironment.getProperty("server.port")).isEqualTo("8080");
-        assertThat(baseEnvironment.getProperty("agent.llm.provider")).isEqualTo("openai-compatible");
-        assertThat(baseEnvironment.getProperty("agent.llm.base-url")).isEqualTo("http://localhost:11434/v1");
-        assertThat(baseEnvironment.getProperty("agent.llm.model")).isEqualTo("local-model");
+        assertThat(baseEnvironment.getProperty("agent.llm.provider")).isEqualTo("openrouter");
+        assertThat(baseEnvironment.getProperty("agent.llm.base-url")).isEqualTo("https://openrouter.ai/api/v1");
+        assertThat(baseEnvironment.getProperty("agent.llm.model")).isEqualTo("qwen/qwen3.5-9b");
         assertThat(baseEnvironment.getProperty("agent.llm.api-key")).isEmpty();
-        assertThat(baseEnvironment.getProperty("agent.llm.timeout-ms")).isEqualTo("30000");
+        assertThat(baseEnvironment.getProperty("agent.llm.timeout-ms")).isEqualTo("24000");
         assertThat(baseEnvironment.getProperty("agent.security.service-token")).isEmpty();
 
         List<String> allowedHosts = Binder.get(baseEnvironment)
                 .bind("agent.llm.allowed-hosts", Bindable.listOf(String.class))
                 .orElse(List.of());
-        assertThat(allowedHosts).containsExactly("localhost", "127.0.0.1");
+        assertThat(allowedHosts).containsExactly("openrouter.ai:443");
     }
 
     @Test
@@ -128,9 +128,9 @@ class AgentApplicationTests {
 
     @Test
     void mockRestServiceServerSupportsRestClientStubbing() {
-        RestClient.Builder builder = RestClient.builder().baseUrl("http://localhost:11434/v1");
+        RestClient.Builder builder = RestClient.builder().baseUrl("https://openrouter.ai/api/v1");
         MockRestServiceServer server = MockRestServiceServer.bindTo(builder).build();
-        server.expect(requestTo("http://localhost:11434/v1/models"))
+        server.expect(requestTo("https://openrouter.ai/api/v1/models"))
                 .andRespond(withSuccess("{\"status\":\"ok\"}", MediaType.APPLICATION_JSON));
 
         String response = builder.build()

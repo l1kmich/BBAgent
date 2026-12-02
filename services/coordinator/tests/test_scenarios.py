@@ -5,6 +5,7 @@ from typing import Any
 
 import httpx
 from conftest import validate_agent_request, validate_kafka_topic
+from sqlalchemy import select
 
 from coordinator_app.models import OutboxEvent, RunRecord, StepRecord
 from coordinator_app.orchestrator import process_incoming_event
@@ -32,7 +33,7 @@ def test_s1_balance_end_to_end(session_factory, settings) -> None:
         agent_calls.append(body)
         if len(agent_calls) == 1:
             assert body["observations"] == []
-            assert "cancel_draft" in body["allowed_actions"]
+            assert set(body["allowed_actions"]) == {"bank_read", "clarify", "answer"}
             return httpx.Response(
                 200,
                 json={
@@ -630,6 +631,13 @@ def test_run_updated_emits_structured_clarify_forecast_sources_and_trace(session
     assert final_payload["sources"][0]["id"] == "obs_1_1_cmd-run-fc-s1"
     assert final_payload["next_step"] == "Уточните сумму покупки при необходимости."
     assert len(final_payload["trace"]) >= 3
+    assert 2 <= len(final_payload["plan"]) <= 5
+    assert all(item["status"] == "completed" for item in final_payload["plan"])
+    assert all("purpose" in step and "status" in step for step in final_payload["trace"])
+    assert any(step.get("arguments") for step in final_payload["trace"])
+    assert any(entry["action"] == "ChatSubmitted" for entry in final_payload["audit"])
+    assert any(entry["action"].startswith("AgentDecision") for entry in final_payload["audit"])
+    assert any(entry["action"].startswith("BankResult") for entry in final_payload["audit"])
 
     # Also verify clarify emits structured choices
     with session_factory() as session, session.begin():
@@ -673,6 +681,79 @@ def test_run_updated_emits_structured_clarify_forecast_sources_and_trace(session
         {"id": "cp_agro_1", "label": "ООО Агро-Плюс", "message": "ООО Агро-Плюс"},
         {"id": "cp_agro_2", "label": "ООО Агро Сервис", "message": "ООО Агро Сервис"},
     ]
+
+
+def test_choice_id_continuation_filters_candidates_and_preserves_context(session_factory, settings) -> None:
+    with session_factory() as session, session.begin():
+        process_incoming_event(
+            session,
+            "ui.commands",
+            make_envelope(
+                event_id="e-choice-1",
+                event_type="ChatSubmitted",
+                run_id="run-choice-1",
+                trace_id="trace-choice",
+                payload={"command_id": "c-choice-1", "owner_id": "u-choice", "message": "Заплати Агро 3000"},
+            ),
+            settings,
+        )
+        process_incoming_event(
+            session,
+            "agent.events",
+            make_envelope(
+                event_id="e-choice-2",
+                event_type="AgentDecision",
+                run_id="run-choice-1",
+                trace_id="trace-choice",
+                payload={
+                    "step_id": "run-choice-1-s1",
+                    "action": "clarify",
+                    "arguments": {
+                        "question": "Кого выбрать?",
+                        "candidate_ids": ["cp-agro-1", "cp-agro-2"],
+                        "options": ["Агро-Плюс", "Агро Сервис"],
+                    },
+                    "evidence": [],
+                },
+            ),
+            settings,
+        )
+        previous = session.get(RunRecord, "run-choice-1")
+        previous.observations_json = json.dumps([{
+            "id": "obs-cp",
+            "kind": "counterparty_candidates",
+            "candidates": [
+                {"id": "cp-agro-1", "name": "Агро-Плюс"},
+                {"id": "cp-agro-2", "name": "Агро Сервис"},
+            ],
+        }], ensure_ascii=False)
+        process_incoming_event(
+            session,
+            "ui.commands",
+            make_envelope(
+                event_id="e-choice-3",
+                event_type="ChatSubmitted",
+                run_id="run-choice-2",
+                trace_id="trace-choice-2",
+                payload={
+                    "command_id": "c-choice-3",
+                    "owner_id": "u-choice",
+                    "message": "Агро-Плюс",
+                    "continuation_id": "run-choice-1",
+                    "choice_id": "cp-agro-1",
+                },
+            ),
+            settings,
+        )
+        run = session.get(RunRecord, "run-choice-2")
+        assert run is not None
+        assert "Заплати Агро 3000" in run.active_message and "Агро-Плюс" in run.active_message
+        observations = json.loads(run.observations_json)
+        assert observations[0]["candidates"] == [{"id": "cp-agro-1", "name": "Агро-Плюс"}]
+        step = session.scalars(select(StepRecord).where(StepRecord.run_id == "run-choice-2")).first()
+        assert step is not None
+        request = json.loads(step.request_json)
+        assert request["observations"][0]["candidates"][0]["id"] == "cp-agro-1"
 
 
 def test_textual_cancel_revokes_otp_and_is_idempotent(session_factory, settings) -> None:
@@ -751,7 +832,7 @@ def test_textual_cancel_revokes_otp_and_is_idempotent(session_factory, settings)
             ),
             settings,
         )
-        # Textual cancel "Отмени" arrives
+        # Textual decline "Нет" cancels the draft.
         process_incoming_event(
             session,
             "ui.commands",
@@ -760,7 +841,7 @@ def test_textual_cancel_revokes_otp_and_is_idempotent(session_factory, settings)
                 event_type="ChatSubmitted",
                 run_id="run-tc",
                 trace_id="trace-tc",
-                payload={"command_id": "c-tc-5", "owner_id": "u1", "message": "Отмени"},
+                payload={"command_id": "c-tc-5", "owner_id": "u1", "message": "Нет"},
             ),
             settings,
         )

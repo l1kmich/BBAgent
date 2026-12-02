@@ -1,5 +1,6 @@
 package com.bbagent.agent.step.application.context;
 
+import com.bbagent.agent.step.application.port.LlmInvalidResponseException;
 import com.bbagent.agent.step.contract.ActionArguments;
 import com.bbagent.agent.step.contract.AnswerArguments;
 import com.bbagent.agent.step.contract.BankReadArguments;
@@ -25,7 +26,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Deterministic per-step/per-run PII tokenizer and detokenizer.
+ * Per-step PII tokenizer and detokenizer.
  * Replaces sensitive banking PII with typed placeholders before prompts leave the service boundary
  * and restores original values only after {@code StepDecisionValidator} validates the decision.
  */
@@ -33,6 +34,8 @@ public final class PiiTokenizer {
 
     private static final Pattern IBAN_PATTERN = Pattern.compile(
             "(?i)\\b[A-Z]{2}\\d{2}[A-Z0-9]{10,30}\\b");
+    private static final Pattern BY_PRINT_IBAN_PATTERN = Pattern.compile(
+            "(?i)\\bBY\\d{2}\\h+[A-Z0-9]{4}\\h+\\d{4}(?:\\h+[A-Z0-9]{4}){4}\\b");
     private static final Pattern PAN_PATTERN = Pattern.compile(
             "\\b(?:[2-6]\\d{3}[ -]?\\d{4}[ -]?\\d{4}[ -]?\\d{4}|\\d{4}[ -]\\d{4}[ -]\\d{4}[ -]\\d{4})\\b");
     private static final Pattern EMAIL_PATTERN = Pattern.compile(
@@ -40,23 +43,26 @@ public final class PiiTokenizer {
     private static final Pattern PHONE_PATTERN = Pattern.compile(
             "(?<!\\d)(?:\\+375|\\+7|80)(?:[\\s()-]?\\d){7,11}(?!\\d)");
     private static final Pattern UNP_TEXT_PATTERN = Pattern.compile(
-            "(?iu)(УНП|UNP)(\\s*[:№#]?\\s*)(\\d{9})\\b");
+            "(?iuU)\\b(УНП|UNP)(\\s*[:№#]?\\s*)([A-ZА-ЯЁ0-9]{2}\\d{7}|\\d{3}(?:[\\h-]+\\d{3}){2})\\b");
     private static final Pattern BIC_TEXT_PATTERN = Pattern.compile(
             "(?iu)(БИК|BIC)(\\s*[:№#]?\\s*)([A-Z]{4}[A-Z]{2}[A-Z0-9]{2}(?:[A-Z0-9]{3})?)\\b");
+    private static final Pattern BY_BIC_PATTERN = Pattern.compile(
+            "(?i)\\b[A-Z]{4}BY[A-Z0-9]{2}(?:[A-Z0-9]{3})?\\b");
+    private static final Pattern BY_PERSONAL_ID_PATTERN = Pattern.compile(
+            "(?iu)\\b\\d{7}[A-ZА-ЯЁ]\\d{3}[A-ZА-ЯЁ]{2}\\d\\b");
+    private static final Pattern PASSPORT_TEXT_PATTERN = Pattern.compile(
+            "(?iuU)\\b(паспорт(?:а)?|passport)(\\h*[:№#]?\\h*)([A-ZА-ЯЁ]{2}\\h*\\d{7})\\b");
+    private static final Pattern QUOTED_COMPANY_PATTERN = Pattern.compile(
+            "(?iuU)\\b(?:ООО|ОАО|ЗАО|ОДО|ЧУП|УП)\\h*[«\"][^»\"\\r\\n]{1,120}[»\"]");
     private static final Pattern TOKEN_PATTERN = Pattern.compile(
-            "<(?:IBAN|UNP|BIC|PHONE|EMAIL|PAN|CP_NAME)_\\d+>");
+            "(?i)<(?:IBAN|UNP|BIC|PHONE|EMAIL|PAN|CP_NAME|PERSONAL_ID|PASSPORT|ADDRESS)_[A-Z0-9]+>");
+    private static final Pattern CAMEL_BOUNDARY = Pattern.compile("([a-z0-9])([A-Z])");
+    private static final String MASKED = "[скрыто]";
 
-    private static final Set<String> PRESERVED_FIELDS = Set.of(
-            "id", "account_id", "counterparty_id", "document_id", "rule_id", "rule_version",
-            "payment_id", "draft_id", "transaction_id", "command_id", "step_id", "run_id",
-            "trace_id", "forecast_id", "candidate_ids", "source_document_id",
-            "amount", "balance", "available", "reserved", "currency", "date", "as_of",
-            "target_date", "date_from", "date_to", "execution_date", "starting_balance",
-            "expected_inflows", "expected_outflows", "projected_balance", "shortfall_amount",
-            "min_balance", "fee_estimate", "limit", "horizon_days", "direction", "status",
-            "display_status", "kind", "source", "operation", "role"
-    );
-
+    private static final Set<String> PROTOCOL_REFERENCES = Set.of(
+            "id", "counterparty_id", "document_id", "payment_id", "draft_id", "transaction_id",
+            "command_id", "step_id", "run_id", "trace_id", "forecast_id", "candidate_ids",
+            "source_document_id", "rule_id", "rule_version");
     private static final Set<String> IBAN_FIELDS = Set.of(
             "iban", "payer_iban", "recipient_iban", "account_number");
     private static final Set<String> UNP_FIELDS = Set.of(
@@ -70,7 +76,14 @@ public final class PiiTokenizer {
     private static final Set<String> PAN_FIELDS = Set.of(
             "pan", "card_number", "card_pan");
     private static final Set<String> CP_NAME_FIELDS = Set.of(
-            "counterparty", "counterparty_name", "recipient_name", "payer_name", "client_name", "full_name");
+            "counterparty", "counterparty_name", "recipient", "recipient_name", "payer",
+            "payer_name", "client_name", "full_name", "legal_name");
+    private static final Set<String> PERSONAL_ID_FIELDS = Set.of(
+            "personal_id", "personal_number", "identification_number", "national_id");
+    private static final Set<String> PASSPORT_FIELDS = Set.of("passport", "passport_number");
+    private static final Set<String> ADDRESS_FIELDS = Set.of(
+            "address", "postal_address", "registered_address", "legal_address");
+    private final SecretScrubber secretScrubber = new SecretScrubber();
 
     public TokenMap newTokenMap() {
         return new TokenMap();
@@ -80,13 +93,22 @@ public final class PiiTokenizer {
         if (text == null || text.isEmpty()) {
             return text;
         }
-        String result = replacePattern(text, IBAN_PATTERN, "IBAN", map);
+        String result = TOKEN_PATTERN.matcher(text).replaceAll("[REFERENCE]");
+        result = replaceKnownNames(result, map);
+        result = replacePattern(result, QUOTED_COMPANY_PATTERN, "CP_NAME", map);
+        return tokenizeIdentifiers(result, map);
+    }
+
+    private String tokenizeIdentifiers(String text, TokenMap map) {
+        String result = tokenizeIbans(text, map);
+        result = replacePattern(result, BY_PERSONAL_ID_PATTERN, "PERSONAL_ID", map);
+        result = replaceGroupPattern(result, PASSPORT_TEXT_PATTERN, "PASSPORT", map);
         result = replacePattern(result, PAN_PATTERN, "PAN", map);
         result = replacePattern(result, EMAIL_PATTERN, "EMAIL", map);
         result = replacePattern(result, PHONE_PATTERN, "PHONE", map);
         result = replaceGroupPattern(result, UNP_TEXT_PATTERN, "UNP", map);
         result = replaceGroupPattern(result, BIC_TEXT_PATTERN, "BIC", map);
-        return result;
+        return replacePattern(result, BY_BIC_PATTERN, "BIC", map);
     }
 
     public JsonNode tokenizeNode(JsonNode node, TokenMap map) {
@@ -113,14 +135,14 @@ public final class PiiTokenizer {
             }
             return copy;
         }
-        if (node.isString()) {
-            String value = node.asString();
-            String normalizedField = fieldName == null ? "" : fieldName.toLowerCase(Locale.ROOT);
-            if (PRESERVED_FIELDS.contains(normalizedField)) {
-                if (IBAN_PATTERN.matcher(value).matches()) {
-                    return JsonNodeFactory.instance.stringNode(map.register("IBAN", value));
-                }
-                return node;
+        if (node.isString() || node.isNumber()) {
+            String value = TOKEN_PATTERN.matcher(node.asString()).replaceAll("[REFERENCE]");
+            String normalizedField = fieldName == null ? "" : CAMEL_BOUNDARY.matcher(fieldName)
+                    .replaceAll("$1_$2").replace('-', '_').toLowerCase(Locale.ROOT);
+            if (PROTOCOL_REFERENCES.contains(normalizedField)) {
+                return node.isString()
+                        ? JsonNodeFactory.instance.stringNode(tokenizeIbans(value, map))
+                        : node;
             }
             if (!value.isBlank()) {
                 if (IBAN_FIELDS.contains(normalizedField)) {
@@ -145,50 +167,62 @@ public final class PiiTokenizer {
                         || (insideCandidates && "name".equals(normalizedField))) {
                     return JsonNodeFactory.instance.stringNode(map.register("CP_NAME", value));
                 }
+                if (PERSONAL_ID_FIELDS.contains(normalizedField)) {
+                    return JsonNodeFactory.instance.stringNode(map.register("PERSONAL_ID", value));
+                }
+                if (PASSPORT_FIELDS.contains(normalizedField)) {
+                    return JsonNodeFactory.instance.stringNode(map.register("PASSPORT", value));
+                }
+                if (ADDRESS_FIELDS.contains(normalizedField)) {
+                    return JsonNodeFactory.instance.stringNode(map.register("ADDRESS", value));
+                }
             }
-            return JsonNodeFactory.instance.stringNode(tokenizeText(value, map));
+            if (node.isString()) {
+                return JsonNodeFactory.instance.stringNode(tokenizeText(value, map));
+            }
         }
         return node;
     }
 
     public StepResponse detokenize(StepResponse decision, TokenMap map) {
-        if (decision == null || map == null || map.isEmpty()) {
+        if (decision == null) {
             return decision;
         }
         ActionArguments updatedArgs = switch (decision.getArguments()) {
             case AnswerArguments ans -> AnswerArguments.builder()
-                    .text(detokenizeText(ans.getText(), map))
-                    .sources(detokenizeList(ans.getSources(), map))
-                    .assumptions(detokenizeList(ans.getAssumptions(), map))
-                    .nextStep(detokenizeText(ans.getNextStep(), map))
+                    .text(renderText(ans.getText(), map))
+                    .sources(ans.getSources().stream().map(id -> restoreReference(id, map)).toList())
+                    .assumptions(renderList(ans.getAssumptions(), map))
+                    .nextStep(renderText(ans.getNextStep(), map))
                     .build();
             case ClarifyArguments clar -> ClarifyArguments.builder()
-                    .question(detokenizeText(clar.getQuestion(), map))
-                    .candidateIds(clar.getCandidateIds())
-                    .options(detokenizeList(clar.getOptions(), map))
+                    .question(renderText(clar.getQuestion(), map))
+                    .candidateIds(clar.getCandidateIds() == null ? null
+                            : clar.getCandidateIds().stream().map(this::rejectAliases).toList())
+                    .options(renderList(clar.getOptions(), map))
                     .build();
             case DraftArguments draft -> DraftArguments.builder()
-                    .accountId(detokenizeAccountId(draft.getAccountId(), map))
-                    .counterpartyId(draft.getCounterpartyId())
+                    .accountId(restoreReference(draft.getAccountId(), map))
+                    .counterpartyId(rejectAliases(draft.getCounterpartyId()))
                     .amount(draft.getAmount())
                     .currency(draft.getCurrency())
-                    .purpose(detokenizeText(draft.getPurpose(), map))
+                    .purpose(restoreActionText(draft.getPurpose(), map))
                     .executionDate(draft.getExecutionDate())
-                    .sourceDocumentId(draft.getSourceDocumentId())
+                    .sourceDocumentId(rejectAliases(draft.getSourceDocumentId()))
                     .minBalance(draft.getMinBalance())
                     .build();
             case SearchRulesArguments rules -> SearchRulesArguments.builder()
-                    .query(detokenizeText(rules.getQuery(), map))
-                    .ruleId(rules.getRuleId())
-                    .ruleVersion(rules.getRuleVersion())
+                    .query(restoreActionText(rules.getQuery(), map))
+                    .ruleId(rejectAliases(rules.getRuleId()))
+                    .ruleVersion(rejectAliases(rules.getRuleVersion()))
                     .build();
             case BankReadArguments read -> {
                 BankReadFilters filters = read.getFilters();
                 BankReadFilters updatedFilters = BankReadFilters.builder()
-                        .accountId(detokenizeAccountId(filters.getAccountId(), map))
-                        .counterpartyId(filters.getCounterpartyId())
-                        .paymentId(filters.getPaymentId())
-                        .query(detokenizeText(filters.getQuery(), map))
+                        .accountId(restoreReference(filters.getAccountId(), map))
+                        .counterpartyId(rejectAliases(filters.getCounterpartyId()))
+                        .paymentId(rejectAliases(filters.getPaymentId()))
+                        .query(restoreActionText(filters.getQuery(), map))
                         .currency(filters.getCurrency())
                         .targetDate(filters.getTargetDate())
                         .horizonDays(filters.getHorizonDays())
@@ -199,14 +233,17 @@ public final class PiiTokenizer {
                         .maxAmount(filters.getMaxAmount())
                         .paymentAmount(filters.getPaymentAmount())
                         .limit(filters.getLimit())
-                        .cursor(filters.getCursor())
+                        .cursor(rejectAliases(filters.getCursor()))
                         .build();
                 yield BankReadArguments.builder()
                         .operation(read.getOperation())
                         .filters(updatedFilters)
                         .build();
             }
-            case CancelDraftArguments cancel -> cancel;
+            case CancelDraftArguments cancel -> CancelDraftArguments.builder()
+                    .draftId(rejectAliases(cancel.getDraftId()))
+                    .reason(renderText(cancel.getReason(), map))
+                    .build();
             default -> decision.getArguments();
         };
         return StepResponse.builder()
@@ -217,38 +254,111 @@ public final class PiiTokenizer {
                 .build();
     }
 
-    public String detokenizeText(String text, TokenMap map) {
-        if (text == null || text.isEmpty() || map == null || map.isEmpty()) {
+    private String restoreActionText(String text, TokenMap map) {
+        if (text == null) {
             return text;
         }
-        Matcher matcher = TOKEN_PATTERN.matcher(text);
-        StringBuilder sb = new StringBuilder();
-        while (matcher.find()) {
-            String token = matcher.group();
-            String original = map.resolve(token);
-            matcher.appendReplacement(sb, Matcher.quoteReplacement(original != null ? original : token));
+        String withoutAliases = TOKEN_PATTERN.matcher(text).replaceAll("");
+        if (!withoutAliases.equals(tokenizeText(withoutAliases, newTokenMap()))
+                || !withoutAliases.equals(secretScrubber.scrubText(withoutAliases))
+                || text.contains("[EXCLUDED]") || text.contains("[REFERENCE]")) {
+            throw invalidReference();
         }
-        matcher.appendTail(sb);
-        return sb.toString();
+        return TOKEN_PATTERN.matcher(text).replaceAll(match -> {
+            String token = match.group();
+            if (!token.startsWith("<IBAN_") && !token.startsWith("<UNP_")
+                    && !token.startsWith("<BIC_") && !token.startsWith("<CP_NAME_")) {
+                throw invalidReference();
+            }
+            return Matcher.quoteReplacement(requireAlias(token, map));
+        });
     }
 
-    private String detokenizeAccountId(String id, TokenMap map) {
-        if (id == null || !id.startsWith("<IBAN_")) {
-            return id;
+    private String requireAlias(String token, TokenMap map) {
+        String original = map.resolve(token);
+        if (original == null || original.contains("[REFERENCE]") || original.contains("[EXCLUDED]")) {
+            throw invalidReference();
         }
-        String original = map.resolve(id);
-        return original == null ? id : original;
+        return original;
     }
 
-    private List<String> detokenizeList(List<String> items, TokenMap map) {
+    private String restoreReference(String id, TokenMap map) {
+        if (id == null || !TOKEN_PATTERN.matcher(id).find()) {
+            if (id != null && (IBAN_PATTERN.matcher(id).find() || BY_PRINT_IBAN_PATTERN.matcher(id).find())) {
+                throw invalidReference();
+            }
+            return rejectAliases(id);
+        }
+        if (!id.startsWith("<IBAN_") || !TOKEN_PATTERN.matcher(id).matches()) {
+            throw invalidReference();
+        }
+        return requireAlias(id, map);
+    }
+
+    private String rejectAliases(String id) {
+        if (id != null && (TOKEN_PATTERN.matcher(id).find() || id.contains("[REFERENCE]"))) {
+            throw invalidReference();
+        }
+        return id;
+    }
+
+    private static LlmInvalidResponseException invalidReference() {
+        return new LlmInvalidResponseException("Invalid model privacy reference", "arguments", "invalid_privacy_reference");
+    }
+
+    private String renderText(String text, TokenMap map) {
+        if (text == null) {
+            return null;
+        }
+        String scrubbed = secretScrubber.scrubText(text);
+        String masked = maskUnaliasedText(scrubbed);
+        return TOKEN_PATTERN.matcher(masked).replaceAll(match -> {
+            String token = match.group();
+            String name = token.startsWith("<CP_NAME_") ? map.resolve(token) : null;
+            return Matcher.quoteReplacement(name == null ? MASKED : maskLiteralIdentifiers(secretScrubber.scrubText(name)));
+        });
+    }
+
+    private String maskUnaliasedText(String text) {
+        // Keep model references separate from identifiers supplied literally by the model.
+        Matcher aliases = TOKEN_PATTERN.matcher(text);
+        StringBuilder result = new StringBuilder();
+        int start = 0;
+        while (aliases.find()) {
+            result.append(maskLiteralIdentifiers(text.substring(start, aliases.start()))).append(aliases.group());
+            start = aliases.end();
+        }
+        return result.append(maskLiteralIdentifiers(text.substring(start))).toString();
+    }
+
+    private String maskLiteralIdentifiers(String text) {
+        return TOKEN_PATTERN.matcher(tokenizeIdentifiers(text, newTokenMap())).replaceAll(MASKED);
+    }
+
+    private List<String> renderList(List<String> items, TokenMap map) {
         if (items == null) {
             return null;
         }
         List<String> out = new ArrayList<>(items.size());
         for (String item : items) {
-            out.add(detokenizeText(item, map));
+            out.add(renderText(item, map));
         }
         return out;
+    }
+
+    private String replaceKnownNames(String text, TokenMap map) {
+        String result = text;
+        for (Map.Entry<String, String> entry : map.names.entrySet()) {
+            Pattern name = Pattern.compile("(?iu)(?<![\\p{L}\\p{N}])" + Pattern.quote(entry.getKey())
+                    + "(?![\\p{L}\\p{N}])");
+            result = name.matcher(result).replaceAll(entry.getValue());
+        }
+        return result;
+    }
+
+    private String tokenizeIbans(String text, TokenMap map) {
+        String withPrintAliases = replacePattern(text, BY_PRINT_IBAN_PATTERN, "IBAN", map);
+        return replacePattern(withPrintAliases, IBAN_PATTERN, "IBAN", map);
     }
 
     private String replacePattern(String text, Pattern pattern, String prefix, TokenMap map) {
@@ -281,6 +391,7 @@ public final class PiiTokenizer {
         private final Map<String, Integer> counters = new HashMap<>();
         private final Map<String, String> valueToToken = new LinkedHashMap<>();
         private final Map<String, String> tokenToValue = new LinkedHashMap<>();
+        private final Map<String, String> names = new LinkedHashMap<>();
 
         String register(String prefix, String rawValue) {
             String key = prefix + ":" + rawValue;
@@ -292,6 +403,9 @@ public final class PiiTokenizer {
             String token = "<" + prefix + "_" + next + ">";
             valueToToken.put(key, token);
             tokenToValue.put(token, rawValue);
+            if ("CP_NAME".equals(prefix)) {
+                names.put(rawValue, token);
+            }
             return token;
         }
 

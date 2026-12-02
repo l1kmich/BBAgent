@@ -17,6 +17,7 @@ class CreateUserCase:
         self,
         username: str,
         email: str,
+        phone: str,
         password: str,
         first_name: str | None,
         last_name: str | None,
@@ -28,6 +29,7 @@ class CreateUserCase:
             "lastName": last_name,
             "enabled": True,
             "emailVerified": True,
+            "attributes": {"phone": [phone]},
             "credentials": [
                 {"type": "password", "value": password, "temporary": False}
             ],

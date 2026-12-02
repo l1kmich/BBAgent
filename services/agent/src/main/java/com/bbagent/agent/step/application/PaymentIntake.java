@@ -7,6 +7,7 @@ import com.bbagent.agent.step.contract.StepRequest;
 import com.bbagent.agent.step.contract.StepResponse;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.MatchResult;
@@ -14,9 +15,14 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 final class PaymentIntake {
+    static final String POSITIVE_AMOUNT_QUESTION = "Сумма платежа должна быть больше нуля. Укажите корректную сумму.";
     static final String AMOUNT_QUESTION = "Укажите сумму платежа.";
     static final String PURPOSE_QUESTION = "Укажите назначение платежа.";
     static final String CURRENCY_QUESTION = "Укажите валюту платежа (BYN, USD, EUR или RUB).";
+    static final String RUBLES_QUESTION = "Вы указали рубли. Уточните валюту платежа: BYN или RUB?";
+    static final String RECIPIENT_QUESTION = "Укажите получателя платежа.";
+    static final String AMOUNT_AND_RECIPIENT_QUESTION = "Укажите сумму и получателя платежа.";
+    static final String PAYMENT_DETAILS = "Укажите получателя и валюту платежа (например, ООО Ромашка, BYN).";
     static final String CHOOSE_QUESTION = "Банк нашёл несколько получателей. Выберите нужного.";
     static final String NOT_FOUND = "Банк не нашёл получателя «";
     private static final String ADMIN_REPLY = "Удаление данных пользователей и управление базой недоступны в банковском чате.";
@@ -24,14 +30,29 @@ final class PaymentIntake {
     private static final String CURRENCIES = "BYN|USD|EUR|RUB";
     private static final Pattern DECLINE = Pattern.compile("(?iuU)^(?:нет|отмена|отмени(?:ть)?|не надо)[.!?]*$");
     private static final Pattern NEW_REQUEST = Pattern.compile(
-            "(?iuU)^(?:сколько|хватит|почему|покажи|найди|проверь|заплати|оплати|переведи|повтори|рассчитай)\\b");
+            "(?iuU)^(?:сколько|хватит|почему|покажи|найди|проверь|заплати|оплати|переведи|отправь|перечисли|повтори|рассчитай)\\b");
     private static final Pattern ADMIN = Pattern.compile(
             "(?iuU)(?:^|[.!?]\\h+)(?:пожалуйста[, ]+)?(?:удали\\p{L}*|сотри\\p{L}*|очисти\\p{L}*|drop|delete|truncate)"
                     + "\\h+[^\\r\\n]{0,100}\\b(?:баз\\p{L}*|бд|database|таблиц\\p{L}*|аккаунт\\p{L}*|данные пользователя)\\b");
     private static final Pattern SHORT = Pattern.compile(
             "(?iuU)^((?:ООО|ИП|ЗАО|ОАО|ЧУП|УП)\\h+[^,;\\r\\n]{1,112}),\\h*(" + CURRENCIES + ")"
                     + "(?:\\h+(" + MONEY + "))?(?:\\h+(?:оплатить|jgkfnbnm))?[.!?]*$");
-    private static final String INTENT = "(?:перевести|переведи|оплатить|оплати|заплатить|заплати)";
+    private static final String INTENT = "(?:перевести|переведи|оплатить|оплати|заплатить|заплати|отправить|отправь|перечислить|перечисли)";
+    private static final String REQUEST_PREFIX = "(?:(?:привет|смотри)[,!]\\h*)*"
+            + "(?:пожалуйста[, ]+)?(?:(?:нужно|надо|хочу|прошу|можешь)\\h+)?";
+    private static final String COMPANY_FORM = "(?:ООО|ОО|ИП|ЗАО|ОАО|ЧУП|УП)";
+    private static final String RUBLES = "руб(?:ль|ля|лей|ли|лём|лем)?";
+    private static final String SPOKEN_CURRENCY = "(?:(?:" + CURRENCIES + ")(?:\\h+" + RUBLES + ")?"
+            + "|(?:белорусск\\p{L}*|российск\\p{L}*)\\h+" + RUBLES + "|" + RUBLES + ")";
+    private static final Pattern AMOUNT_FIRST = Pattern.compile(
+            "(?iuU)^" + REQUEST_PREFIX + INTENT + "\\h+(" + MONEY + ")(?:\\h*(" + SPOKEN_CURRENCY + "))?"
+                    + "(?:[, ]+?(?:для\\h+|в\\h+адрес\\h+|компании\\h+)?(" + COMPANY_FORM
+                    + "\\h+[^,;\\r\\n]{1,106}?))?(?:\\h+(за\\h+[^;\\r\\n]{1,207}?))?[.!?]*$");
+    private static final Pattern RECIPIENT_ONLY = Pattern.compile("(?iuU)^" + COMPANY_FORM + "\\h+[^,;\\r\\n]{1,110}$");
+    private static final Pattern AMOUNT_AND_CURRENCY = Pattern.compile(
+            "(?iuU)^(" + MONEY + ")\\h*(" + SPOKEN_CURRENCY + ")[.!?]*$");
+    private static final Pattern VAGUE_TRANSFER = Pattern.compile(
+            "(?iuU)^" + REQUEST_PREFIX + INTENT + "(?:\\h+(?:мне\\h+)?(?:денег|деньги))?[.!?]*$");
     private static final Pattern NATURAL = Pattern.compile(
             "(?iuU)^(?:(?:привет|смотри)[,!]\\h*)*(?:(?:нужно|надо|хочу|прошу)\\h+)?"
                     + INTENT + "\\h+(?:компании\\h+)?((?:ООО|ИП|ЗАО|ОАО|ЧУП|УП)\\h+.{1,110}?)"
@@ -44,6 +65,7 @@ final class PaymentIntake {
     private static final Pattern LABELED = Pattern.compile("(?iuU)^(Получатель|Сумма|Валюта|Назначение):\\h*(.+)$");
     private static final Pattern AMOUNT = Pattern.compile(MONEY);
     private static final Pattern CURRENCY = Pattern.compile("(?i)" + CURRENCIES);
+    private static final Pattern CONDITION = Pattern.compile("(?iuU)\\b(?:если|при условии|после того как)\\b");
 
     private PaymentIntake() {
     }
@@ -66,6 +88,15 @@ final class PaymentIntake {
         }
         if (previous != null && previous.startsWith(NOT_FOUND)) {
             return reply(request, previous, "Проверьте название получателя или его реквизиты.");
+        }
+        if (POSITIVE_AMOUNT_QUESTION.equals(previous)) {
+            return reply(request, "В предыдущем запросе сумма платежа была нулевой или отрицательной. "
+                    + "Платёж можно подготовить только на положительную сумму. Черновик не создан.",
+                    "Укажите сумму больше нуля.");
+        }
+        if (RUBLES_QUESTION.equals(previous)) {
+            return reply(request, "Слово «рубли» может означать белорусские (BYN) или российские (RUB) рубли. "
+                    + "Сумма и получатель сохранены. Валюта определит счёт списания.", "Укажите BYN или RUB.");
         }
         if (isDetailsQuestion(previous)) {
             return reply(request, "Для черновика нужны полные реквизиты. " + previous, null);
@@ -91,25 +122,34 @@ final class PaymentIntake {
     static Details details(StepRequest request) {
         String message = request.getMessage().strip();
         Details direct = parse(message);
-        if (direct != null) {
+        if (direct != null && !SHORT.matcher(message).matches()) {
             return direct;
         }
         String previous = previousAnswer(request);
         if (!isDetailsQuestion(previous) || NEW_REQUEST.matcher(message).find() || DECLINE.matcher(message).matches()) {
-            return null;
+            return direct;
         }
-        List<String> messages = request.getHistory().stream().filter(item -> "user".equals(item.getRole()))
-                .map(HistoryItem::getContent).toList();
-        for (int i = messages.size() - 1; i >= 0; i--) {
-            Details anchor = parse(messages.get(i));
-            if (anchor != null) {
-                for (String fragment : messages.subList(i + 1, messages.size())) {
-                    anchor = complete(anchor, fragment.strip());
-                }
-                return !message.equals(messages.getLast()) ? complete(anchor, message) : anchor;
+        List<String> context = new ArrayList<>();
+        for (HistoryItem item : request.getHistory().reversed()) {
+            if ("assistant".equals(item.getRole()) && !isDetailsQuestion(item.getContent())) {
+                break;
+            }
+            if ("user".equals(item.getRole())) {
+                context.add(item.getContent().strip());
             }
         }
-        return null;
+        if (!context.isEmpty() && context.getFirst().equals(message)) {
+            context.removeFirst();
+        }
+        Details retained = null;
+        for (String fragment : context.reversed()) {
+            if (retained == null || NEW_REQUEST.matcher(fragment).find()) {
+                retained = parse(fragment);
+            } else {
+                retained = complete(retained, fragment);
+            }
+        }
+        return retained == null ? direct : complete(retained, message);
     }
 
     private static Details complete(Details previous, String value) {
@@ -121,13 +161,28 @@ final class PaymentIntake {
         if (field.matches()) {
             return addField(previous, field.toMatchResult());
         }
-        if (previous.amount() == null && AMOUNT.matcher(value).matches()) {
+        Matcher shortForm = SHORT.matcher(value);
+        if (previous.recipient() == null && shortForm.matches()) {
+            return new Details(shortForm.group(1).strip(),
+                    shortForm.group(3) == null ? previous.amount() : shortForm.group(3),
+                    shortForm.group(2).toUpperCase(Locale.ROOT), previous.purpose());
+        }
+        if (RECIPIENT_ONLY.matcher(value).matches()) {
+            return new Details(normalizeRecipient(value), previous.amount(), previous.currency(), previous.purpose());
+        }
+        Matcher amountCurrency = AMOUNT_AND_CURRENCY.matcher(value);
+        if (amountCurrency.matches() && (previous.amount() == null || previous.decimalAmount().signum() <= 0)) {
+            return new Details(previous.recipient(), amountCurrency.group(1),
+                    currency(amountCurrency.group(2)), previous.purpose());
+        }
+        if ((previous.amount() == null || previous.decimalAmount().signum() <= 0) && AMOUNT.matcher(value).matches()) {
             return new Details(previous.recipient(), value, previous.currency(), previous.purpose());
         }
-        if (previous.currency() == null && CURRENCY.matcher(value).matches()) {
+        if (!validCurrency(previous.currency()) && CURRENCY.matcher(value).matches()) {
             return new Details(previous.recipient(), previous.amount(), value.toUpperCase(Locale.ROOT), previous.purpose());
         }
-        if (previous.amount() != null && previous.currency() != null && previous.purpose() == null && value.length() <= 210
+        if (previous.recipient() != null && previous.amount() != null && validCurrency(previous.currency())
+                && previous.purpose() == null && value.length() <= 210
                 && !value.contains("\n") && !value.toLowerCase(Locale.ROOT).startsWith("почему")) {
             return new Details(previous.recipient(), previous.amount(), previous.currency(), value);
         }
@@ -135,6 +190,14 @@ final class PaymentIntake {
     }
 
     private static Details parse(String input) {
+        if (VAGUE_TRANSFER.matcher(input).matches()) {
+            return new Details(null, null, null, null);
+        }
+        Matcher amountFirst = AMOUNT_FIRST.matcher(input);
+        if (amountFirst.matches() && unconditional(input)) {
+            return new Details(normalizeRecipient(amountFirst.group(3)), amountFirst.group(1),
+                    currency(amountFirst.group(2)), amountFirst.group(4));
+        }
         Matcher shortForm = SHORT.matcher(input.strip());
         if (shortForm.matches()) {
             return new Details(shortForm.group(1).strip(), shortForm.group(3), shortForm.group(2).toUpperCase(Locale.ROOT), null);
@@ -142,12 +205,7 @@ final class PaymentIntake {
         Matcher natural = NATURAL.matcher(input.strip());
         if (natural.matches() && !natural.group(1).contains(",")
                 && (natural.group(4) == null || !natural.group(4).toLowerCase(Locale.ROOT).contains("если"))) {
-            String currency = natural.group(3).toUpperCase(Locale.ROOT);
-            if (!CURRENCY.matcher(currency).matches()) {
-                currency = currency.startsWith("БЕЛОРУССКИХ") ? "BYN"
-                        : currency.startsWith("РОССИЙСКИХ") ? "RUB" : null;
-            }
-            return new Details(natural.group(1).strip(), natural.group(2), currency, natural.group(4));
+            return new Details(natural.group(1).strip(), natural.group(2), currency(natural.group(3)), natural.group(4));
         }
         Details details = new Details(null, null, null, null);
         for (String line : input.strip().split("\\R")) {
@@ -158,6 +216,33 @@ final class PaymentIntake {
             details = addField(details, field.toMatchResult());
         }
         return details.recipient() == null ? null : details;
+    }
+
+    private static String normalizeRecipient(String recipient) {
+        return recipient == null ? null : recipient.strip().replaceFirst("(?iu)^ОО\\h+", "ООО ");
+    }
+
+    private static boolean unconditional(String input) {
+        return !CONDITION.matcher(input).find();
+    }
+
+    private static String currency(String value) {
+        if (value == null) {
+            return null;
+        }
+        String upper = value.toUpperCase(Locale.ROOT);
+        String prefix = upper.split("\\h+", 2)[0];
+        if (CURRENCY.matcher(prefix).matches()) {
+            return prefix;
+        }
+        if (prefix.startsWith("БЕЛОРУССК")) {
+            return "BYN";
+        }
+        return prefix.startsWith("РОССИЙСК") ? "RUB" : "";
+    }
+
+    private static boolean validCurrency(String currency) {
+        return currency != null && !currency.isEmpty();
     }
 
     private static Details addField(Details current, MatchResult field) {
@@ -176,12 +261,26 @@ final class PaymentIntake {
     }
 
     private static boolean isDetailsQuestion(String message) {
-        return AMOUNT_QUESTION.equals(message) || PURPOSE_QUESTION.equals(message) || CURRENCY_QUESTION.equals(message);
+        return AMOUNT_QUESTION.equals(message) || PURPOSE_QUESTION.equals(message) || CURRENCY_QUESTION.equals(message)
+                || RUBLES_QUESTION.equals(message) || RECIPIENT_QUESTION.equals(message)
+                || AMOUNT_AND_RECIPIENT_QUESTION.equals(message) || POSITIVE_AMOUNT_QUESTION.equals(message)
+                || PAYMENT_DETAILS.equals(message) || CHOOSE_QUESTION.equals(message);
     }
 
     private static String previousAnswer(StepRequest request) {
-        return request.getHistory().reversed().stream().filter(item -> "assistant".equals(item.getRole()))
-                .map(HistoryItem::getContent).findFirst().orElse(null);
+        boolean skippedCurrentMessage = false;
+        for (HistoryItem item : request.getHistory().reversed()) {
+            if ("assistant".equals(item.getRole())) {
+                return item.getContent();
+            }
+            if ("user".equals(item.getRole())) {
+                if (skippedCurrentMessage || !request.getMessage().strip().equals(item.getContent().strip())) {
+                    return null;
+                }
+                skippedCurrentMessage = true;
+            }
+        }
+        return null;
     }
 
     private static StepResponse reply(StepRequest request, String text, String nextStep) {

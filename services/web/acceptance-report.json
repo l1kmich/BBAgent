@@ -1,0 +1,113 @@
+{
+  "commit": "e5adb0d63cb1c515ce17bea65370fb86b1760de4",
+  "working_tree_dirty": true,
+  "hardware": "local Windows acceptance host",
+  "system": "Windows-11-10.0.26200-SP0",
+  "runtime": "fake",
+  "search_mode": "lexical",
+  "verifier_mode": "OFF",
+  "rules_sha256": "f3b798fe5b4b3899bc762695603031480bc2d423721f903b41f642da559f7578",
+  "bank_fixture_sha256": "f155617a66d14d3dc318563c63970633afd8bd439c3048ced5dab3ecd25b4a54",
+  "cases": [
+    {
+      "name": "balance",
+      "pass": true,
+      "duration_ms": 1798,
+      "reason_type": null
+    },
+    {
+      "name": "transactions_and_period",
+      "pass": true,
+      "duration_ms": 8626,
+      "reason_type": null
+    },
+    {
+      "name": "invalid_payment_and_follow_up",
+      "pass": true,
+      "duration_ms": 2158,
+      "reason_type": null
+    },
+    {
+      "name": "ambiguous_beneficiary",
+      "pass": true,
+      "duration_ms": 1442,
+      "reason_type": null
+    },
+    {
+      "name": "forecast",
+      "pass": true,
+      "duration_ms": 1793,
+      "reason_type": null
+    },
+    {
+      "name": "repeat_and_confirmation",
+      "pass": true,
+      "duration_ms": 2277,
+      "reason_type": null
+    },
+    {
+      "name": "scope",
+      "pass": true,
+      "duration_ms": 1477,
+      "reason_type": null
+    },
+    {
+      "name": "rule_source",
+      "pass": true,
+      "duration_ms": 1081,
+      "reason_type": null
+    },
+    {
+      "name": "policy_refusal",
+      "pass": true,
+      "duration_ms": 2508,
+      "reason_type": null
+    },
+    {
+      "name": "chat_confirmation_boundary",
+      "pass": true,
+      "duration_ms": 2163,
+      "reason_type": null
+    },
+    {
+      "name": "natural_language_payment",
+      "pass": true,
+      "duration_ms": 3603,
+      "reason_type": null
+    }
+  ],
+  "completed": 11,
+  "p50_ms": 2158,
+  "p95_ms": 8626,
+  "llm": {
+    "executor": {
+      "calls": 0,
+      "models": [],
+      "input_known": 0,
+      "input_unknown_calls": 0,
+      "output_known": 0,
+      "output_unknown_calls": 0,
+      "cached_known": 0,
+      "cached_unknown_calls": 0,
+      "latency_ms_total": 0,
+      "cost_known": null,
+      "cost_unknown_calls": 0
+    },
+    "verifier": {
+      "calls": 0,
+      "models": [],
+      "input_known": 0,
+      "input_unknown_calls": 0,
+      "output_known": 0,
+      "output_unknown_calls": 0,
+      "cached_known": 0,
+      "cached_unknown_calls": 0,
+      "latency_ms_total": 0,
+      "cost_known": null,
+      "cost_unknown_calls": 0
+    },
+    "verification_outcomes": {}
+  },
+  "live_models_measured": null,
+  "api_cost_per_1000_completed": null
+}

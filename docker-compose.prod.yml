@@ -68,19 +68,18 @@ services:
     environment:
       BANK_DB_URL: ${BANK_DB_URL:?Set the PostgreSQL bank DSN}
       BANK_OTP_CODE: ${BANK_OTP_CODE:?Set the synthetic simulator OTP code}
+      BANK_SMS_WEBHOOK_URL: ${BANK_SMS_WEBHOOK_URL:?Set the SMS delivery webhook URL}
+      BANK_SMS_WEBHOOK_TOKEN: ${BANK_SMS_WEBHOOK_TOKEN:-}
       BANK_ALLOW_FAULT_INJECTION: "false"
       BANK_ALLOW_SCENARIO_RESET: "false"
     ports: !reset []
 
   agent:
     environment:
-      SPRING_PROFILES_ACTIVE: live
-      AGENT_LLM_PROVIDER: openai-compatible
-      AGENT_LLM_ALLOW_OPENROUTER: "false"
+      SPRING_PROFILES_ACTIVE: openrouter
+      AGENT_LLM_PROVIDER: openrouter
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?Set the OpenRouter API key}
       AGENT_SERVICE_TOKEN: ${AGENT_SERVICE_TOKEN:?Set an internal Agent token}
-      AGENT_LLM_BASE_URL: ${AGENT_LLM_BASE_URL:?Set the approved OpenAI-compatible endpoint}
-      AGENT_LLM_ALLOWED_HOSTS: ${AGENT_LLM_ALLOWED_HOSTS:?Set the exact approved LLM host and port}
-      AGENT_LLM_MODEL: ${AGENT_LLM_MODEL:?Set the deployed model name}
       AGENT_LLM_RESPONSE_FORMAT_TYPE: ${AGENT_LLM_RESPONSE_FORMAT_TYPE:-json_schema}
     ports: !reset []
 
@@ -96,16 +95,13 @@ services:
 
   voice:
     environment:
-      VOICE_PROVIDER: local
-      HF_HUB_OFFLINE: "1"
-      WHISPER_MODEL: /models/${WHISPER_MODEL:-small}
-    volumes: !override
-      - ${WHISPER_MODEL_DIR:?Set the directory containing the approved offline Whisper model}:/models:ro
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?Set the OpenRouter API key}
     ports: !reset []
 
   web:
     command: ["uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
     environment:
+      BBAGENT_SYNTHETIC_OTP_CODE: ""
       BBAGENT_DB_URL: ${BBAGENT_DB_URL:?Set the PostgreSQL web DSN}
       BBAGENT_GATEWAY_SECRET: ""
       BBAGENT_KEYCLOAK_CLIENT_SECRET: ${KC_CLIENT_SECRET:?Set an OIDC client secret}

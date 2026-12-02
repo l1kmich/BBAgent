@@ -6,34 +6,37 @@
 # source: profile_identity.proto
 # Protobuf Python Version: 7.35.1
 """Generated protocol buffer code."""
-
 from google.protobuf import descriptor as _descriptor
 from google.protobuf import descriptor_pool as _descriptor_pool
 from google.protobuf import runtime_version as _runtime_version
 from google.protobuf import symbol_database as _symbol_database
 from google.protobuf.internal import builder as _builder
-
 _runtime_version.ValidateProtobufRuntimeVersion(
-    _runtime_version.Domain.PUBLIC, 7, 35, 1, "", "profile_identity.proto"
+    _runtime_version.Domain.PUBLIC,
+    7,
+    35,
+    1,
+    '',
+    'profile_identity.proto'
 )
 # @@protoc_insertion_point(imports)
 
 _sym_db = _symbol_database.Default()
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(
-    b'\n\x16profile_identity.proto\x12\x12\x62\x62\x61gent.profile.v1"\x18\n\x16ResolveBankUserRequest"\xc5\x01\n\x0f\x42\x61nkUserContext\x12\x0f\n\x07user_id\x18\x01 \x01(\t\x12\x10\n\x08username\x18\x02 \x01(\t\x12\x16\n\x0e\x62\x61nk_client_id\x18\x03 \x01(\x03\x12\x14\n\x0c\x62\x61nk_user_id\x18\x04 \x01(\x03\x12\x13\n\x0bposition_id\x18\x05 \x01(\x03\x12\r\n\x05roles\x18\x06 \x03(\t\x12\x12\n\nsign_limit\x18\x07 \x01(\t\x12\x17\n\x0fsignature_level\x18\x08 \x01(\t\x12\x10\n\x08\x63\x61n_sign\x18\t \x01(\x08\x32u\n\x0fProfileIdentity\x12\x62\n\x0fResolveBankUser\x12*.bbagent.profile.v1.ResolveBankUserRequest\x1a#.bbagent.profile.v1.BankUserContextb\x06proto3'
-)
+
+
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x16profile_identity.proto\x12\x12\x62\x62\x61gent.profile.v1\"\x18\n\x16ResolveBankUserRequest\"\xd4\x01\n\x0f\x42\x61nkUserContext\x12\x0f\n\x07user_id\x18\x01 \x01(\t\x12\x10\n\x08username\x18\x02 \x01(\t\x12\x16\n\x0e\x62\x61nk_client_id\x18\x03 \x01(\x03\x12\x14\n\x0c\x62\x61nk_user_id\x18\x04 \x01(\x03\x12\x13\n\x0bposition_id\x18\x05 \x01(\x03\x12\r\n\x05roles\x18\x06 \x03(\t\x12\x12\n\nsign_limit\x18\x07 \x01(\t\x12\x17\n\x0fsignature_level\x18\x08 \x01(\t\x12\x10\n\x08\x63\x61n_sign\x18\t \x01(\x08\x12\r\n\x05phone\x18\n \x01(\t2u\n\x0fProfileIdentity\x12\x62\n\x0fResolveBankUser\x12*.bbagent.profile.v1.ResolveBankUserRequest\x1a#.bbagent.profile.v1.BankUserContextb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
-_builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, "profile_identity_pb2", _globals)
+_builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'profile_identity_pb2', _globals)
 if not _descriptor._USE_C_DESCRIPTORS:
-    DESCRIPTOR._loaded_options = None
-    _globals["_RESOLVEBANKUSERREQUEST"]._serialized_start = 46
-    _globals["_RESOLVEBANKUSERREQUEST"]._serialized_end = 70
-    _globals["_BANKUSERCONTEXT"]._serialized_start = 73
-    _globals["_BANKUSERCONTEXT"]._serialized_end = 270
-    _globals["_PROFILEIDENTITY"]._serialized_start = 272
-    _globals["_PROFILEIDENTITY"]._serialized_end = 389
+  DESCRIPTOR._loaded_options = None
+  _globals['_RESOLVEBANKUSERREQUEST']._serialized_start=46
+  _globals['_RESOLVEBANKUSERREQUEST']._serialized_end=70
+  _globals['_BANKUSERCONTEXT']._serialized_start=73
+  _globals['_BANKUSERCONTEXT']._serialized_end=285
+  _globals['_PROFILEIDENTITY']._serialized_start=287
+  _globals['_PROFILEIDENTITY']._serialized_end=404
 # @@protoc_insertion_point(module_scope)

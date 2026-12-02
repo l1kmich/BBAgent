@@ -30,6 +30,22 @@ final class StepResponseSchema {
         return new OpenAiChatProtocol.JsonSchema("step_decision", Map.of("type", "object", "anyOf", decisions));
     }
 
+    static OpenAiChatProtocol.JsonSchema verification(LlmPromptMetadata metadata) {
+        String version = metadata.attributes().get("candidate_version");
+        if (metadata.stepId() == null || version == null) {
+            throw new LlmUnavailableException("A bound candidate version is required for verification");
+        }
+        Map<String, Object> reason = object(Map.of("claim_id", Map.of("const", "c1"),
+                "code", Map.of("enum", List.of("unsupported_claim", "contradiction", "missing_source",
+                        "unsafe_instruction"))), List.of("claim_id", "code"));
+        return new OpenAiChatProtocol.JsonSchema("candidate_verdict", object(Map.of(
+                "step_id", Map.of("type", "string", "const", metadata.stepId()),
+                "candidate_version", Map.of("type", "string", "const", version),
+                "verdict", Map.of("enum", List.of("approve", "clarify", "reject")),
+                "reasons", Map.of("type", "array", "items", reason)),
+                List.of("step_id", "candidate_version", "verdict", "reasons")), true);
+    }
+
     private static Map<String, Object> decision(String stepId, ActionType action) {
         Map<String, Object> properties = new LinkedHashMap<>();
         properties.put("step_id", Map.of("const", stepId));

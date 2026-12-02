@@ -20,7 +20,8 @@ final class OpenAiChatProtocol {
             @JsonProperty("max_tokens") Integer maxTokens,
             boolean stream,
             @JsonProperty("response_format") ResponseFormat responseFormat,
-            ProviderPolicy provider
+            ProviderPolicy provider,
+            Map<String, Boolean> reasoning
     ) {
     }
 
@@ -33,7 +34,11 @@ final class OpenAiChatProtocol {
     record ResponseFormat(String type, @JsonProperty("json_schema") JsonSchema jsonSchema) {
     }
 
-    record JsonSchema(String name, Map<String, Object> schema) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record JsonSchema(String name, Map<String, Object> schema, Boolean strict) {
+        JsonSchema(String name, Map<String, Object> schema) {
+            this(name, schema, null);
+        }
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -44,7 +49,8 @@ final class OpenAiChatProtocol {
     record ChatCompletionResponse(
             String id,
             String model,
-            List<ChatChoice> choices
+            List<ChatChoice> choices,
+            Usage usage
     ) {
     }
 
@@ -53,5 +59,14 @@ final class OpenAiChatProtocol {
             ChatMessage message,
             @JsonProperty("finish_reason") String finishReason
     ) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Usage(@JsonProperty("prompt_tokens") Long input, @JsonProperty("completion_tokens") Long output,
+                 @JsonProperty("prompt_tokens_details") PromptUsage details) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record PromptUsage(@JsonProperty("cached_tokens") Long cached) {
     }
 }

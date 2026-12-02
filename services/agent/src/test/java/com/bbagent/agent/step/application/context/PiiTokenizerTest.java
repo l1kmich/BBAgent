@@ -94,7 +94,7 @@ class PiiTokenizerTest {
 
         StepResponse restoredAnswer = tokenizer.detokenize(answer, map);
         AnswerArguments ansArgs = (AnswerArguments) restoredAnswer.getArguments();
-        assertThat(ansArgs.getText()).isEqualTo("Получатель ООО Ромашка, счёт BY20OLMP31350000001000000933");
+        assertThat(ansArgs.getText()).isEqualTo("Получатель ООО Ромашка, счёт [скрыто]");
         assertThat(ansArgs.getAssumptions()).containsExactly("Контрагент ООО Ромашка");
         assertThat(ansArgs.getNextStep()).isEqualTo("Подтвердите платёж для ООО Ромашка");
         assertThat(ansArgs.getSources()).containsExactly("obs_1");

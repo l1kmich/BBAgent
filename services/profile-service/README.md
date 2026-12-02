@@ -397,6 +397,7 @@ docker compose up -d --build --force-recreate celery_worker celery_beat backend
 
 | Атрибут | Пример | Назначение |
 |---|---|---|
+| `phone` | `+375291112233` | Телефон для SMS-подтверждения платежа; обязателен для подписанта |
 | `bank_client_id` | `2000000020` | ID клиента/tenant в bank |
 | `bank_user_id` | `30700047` | Бизнес-ID создателя/подписанта документа |
 | `position_id` | `1100000025` | Бизнес-ID должности подписанта |
@@ -664,14 +665,17 @@ Content-Type: application/json
 {
   "username": "user",
   "email": "user@example.com",
+  "phone": "+375291112233",
   "password": "secret",
   "firstName": "Ivan",
   "lastName": "Ivanov"
 }
 ```
 
-`firstName` и `lastName` необязательны. Валидация: `username` — 5–20
-символов; `firstName`/`lastName` — 3–20 символов без цифр.
+`phone` обязателен и принимается в форматах `+375XXXXXXXXX` или
+`80XXXXXXXXX`; сервис нормализует его к `+375XXXXXXXXX` и сохраняет в
+Keycloak-атрибуте `phone`. `firstName` и `lastName` необязательны. Валидация:
+`username` — 5–20 символов; `firstName`/`lastName` — 3–20 символов без цифр.
 
 Ответ `201`:
 

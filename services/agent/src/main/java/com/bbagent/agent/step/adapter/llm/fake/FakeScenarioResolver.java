@@ -304,6 +304,9 @@ final class FakeScenarioResolver {
         JsonNode forecastObs = findFirstWithObject(ctx.observations(), "forecast");
         JsonNode draftObs = findFirstWithObject(ctx.observations(), "draft");
         JsonNode statusObs = findPaymentStatusObservation(ctx.observations());
+        JsonNode transactionsObs = findFirstWithArray(ctx.observations(), "transactions");
+        JsonNode candidatesObs = findFirstCandidateObservation(ctx.observations());
+        JsonNode unavailableObs = findUnavailableObservation(ctx.observations());
 
         List<String> sources = new ArrayList<>(allObsIds);
         if (refusalObs != null) {
@@ -331,6 +334,21 @@ final class FakeScenarioResolver {
                     .append(nonBlankOrDefault(text(draft, "amount"), "—"))
                     .append(" ").append(nonBlankOrDefault(text(draft, "currency"), "BYN"))
                     .append(" (статус ").append(nonBlankOrDefault(text(draft, "status"), "AWAITING_CONFIRMATION")).append(").");
+        } else if (transactionsObs != null) {
+            JsonNode rows = transactionsObs.path("transactions");
+            int count = rows.isArray() ? rows.size() : 0;
+            sb.append("ответ построен по банковской выписке: ").append(count).append(" операций в текущей выборке.");
+            if (count > 0) {
+                JsonNode first = rows.get(0);
+                sb.append(" Первая запись: ").append(nonBlankOrDefault(text(first, "date"), "дата не указана"))
+                        .append(", ").append(nonBlankOrDefault(text(first, "amount"), "—")).append(" ")
+                        .append(nonBlankOrDefault(text(first, "currency"), "BYN")).append(".");
+            }
+        } else if (candidatesObs != null) {
+            sb.append("банк вернул несколько подходящих контрагентов; без выбора пользователя черновик не создаётся.");
+        } else if (unavailableObs != null) {
+            sb.append("банк не вернул данные: ")
+                    .append(nonBlankOrDefault(text(unavailableObs, "reason"), "временная недоступность"));
         } else if (hasAccountOrBalance(ctx.observations())) {
             sb.append(formatBalanceSummary(ctx.observations()));
         } else {

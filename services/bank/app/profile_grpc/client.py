@@ -67,6 +67,7 @@ class ProfileGrpcClient:
             sign_limit=response.sign_limit,
             signature_level=response.signature_level,
             can_sign=response.can_sign,
+            phone=response.phone,
         )
 
     async def close(self) -> None:

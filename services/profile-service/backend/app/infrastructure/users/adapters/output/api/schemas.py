@@ -1,3 +1,4 @@
+import re
 from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, EmailStr, Field
@@ -13,8 +14,20 @@ def _has_digits(value: str) -> str:
     return value.strip()
 
 
+def _normalize_phone(value: str) -> str:
+    compact = re.sub(r"[\s\-()]", "", value)
+    if compact.startswith("80"):
+        compact = "+375" + compact[2:]
+    elif compact.startswith("375"):
+        compact = "+" + compact
+    if not re.fullmatch(r"\+375\d{9}", compact):
+        raise ValueError("Укажите телефон в формате +375XXXXXXXXX")
+    return compact
+
+
 Username = Annotated[str, Field(min_length=5, max_length=20)]
 Name = Annotated[str, Field(min_length=3, max_length=20), AfterValidator(_has_digits)]
+Phone = Annotated[str, Field(min_length=9, max_length=20), AfterValidator(_normalize_phone)]
 
 
 class CreateUserSchema(BaseModel):
@@ -22,6 +35,7 @@ class CreateUserSchema(BaseModel):
 
     username: Username
     email: EmailStr
+    phone: Phone
     password: str = Field(min_length=1, max_length=128)
     firstName: Name | None = Field(None, examples=[None])
     lastName: Name | None = Field(None, examples=[None])
@@ -32,6 +46,7 @@ class UpdateMeSchema(BaseModel):
 
     username: Username | None = Field(None, examples=[None])
     email: EmailStr | None = Field(None, examples=[None])
+    phone: Phone | None = Field(None, examples=[None])
     firstName: Name | None = Field(None, examples=[None])
     lastName: Name | None = Field(None, examples=[None])
 

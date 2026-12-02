@@ -1,12 +1,33 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 
 from coordinator_app.models import OutboxEvent, RunRecord, StepRecord
 from coordinator_app.observations import bank_result_to_observation
-from coordinator_app.orchestrator import process_incoming_event
+from coordinator_app.orchestrator import _append_history, _build_trace, process_incoming_event
 from coordinator_app.runner import handle_kafka_batch
 from coordinator_app.schemas import make_envelope, scrub_secrets
+
+
+def test_trace_records_persisted_step_times_and_reads_older_history(monkeypatch) -> None:
+    start = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
+    finish = start.replace(second=1)
+    times = iter((start, finish))
+    monkeypatch.setattr("coordinator_app.orchestrator.utcnow", lambda: next(times))
+    run = RunRecord(history_json=json.dumps([{"role": "user", "content": "Earlier request"}]))
+    _append_history(run, {"role": "user", "content": "Покажи баланс"})
+    _append_history(run, {
+        "role": "step", "content": "Запрос остатка", "step_id": "step-1",
+        "action": "bank_read", "arguments": {"operation": "get_balance"},
+    })
+
+    trace = _build_trace(RunRecord(history_json=run.history_json))
+    assert "at" not in trace[0]
+    assert trace[1]["at"] == start.isoformat()
+    assert trace[2]["at"] == finish.isoformat()
+    assert trace[2]["step_id"] == "step-1"
+    assert trace[2]["operation"] == "bank_read:get_balance"
 
 
 def test_secret_scrubbing_removes_otp_and_keys() -> None:

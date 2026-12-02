@@ -114,18 +114,32 @@ def test_postgres_migrations_idempotent_seed_and_search(
             text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
         )
         if has_vector:
-            vec = [0.0] * 384
+            from knowledge.embeddings import DIMENSIONS, MODEL_ID
+
+            vec = [0.0] * DIMENSIONS
             vec[0] = 1.0
             pol_rule = session.get(Rule, ("POL-003", "1.0"))
             assert pol_rule is not None
-            pol_rule.embedding = vec
+            other = [0.0] * DIMENSIONS
+            other[1] = 1.0
+            for rule in session.scalars(select(Rule)):
+                rule.embedding = vec if rule.rule_id == "POL-003" else other
+                rule.embedding_model = MODEL_ID
             session.commit()
 
-            monkeypatch.setattr("knowledge.embeddings.embed_text", lambda _text: vec)
+            monkeypatch.setattr("knowledge.search.embedding_enabled", lambda: True)
+            monkeypatch.setattr(settings, "search_mode", "semantic")
+            monkeypatch.setattr("knowledge.search.embed_text", lambda _text, *, query: vec)
             semantic = search_rules(
                 session,
                 SearchRulesRequest(query="семантический тест остатка"),
             )
             assert semantic.rules and semantic.rules[0].rule_id == "POL-003"
+            pol_rule.embedding_model = "other-embedding-revision"
+            session.commit()
+            fallback = search_rules(
+                session, SearchRulesRequest(query="Почему не хватило денег на оплату?")
+            )
+            assert fallback.rules and fallback.rules[0].rule_id == "POL-003"
 
     test_engine.dispose()

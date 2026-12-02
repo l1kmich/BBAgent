@@ -1,10 +1,9 @@
 package com.bbagent.agent.step.application.context;
 
 import com.bbagent.agent.step.adapter.llm.fake.FakeLlmClient;
-import com.bbagent.agent.step.adapter.llm.live.LiveLlmClient;
-import com.bbagent.agent.step.adapter.llm.live.LiveLlmProperties;
 import com.bbagent.agent.step.application.StepDecisionValidator;
 import com.bbagent.agent.step.application.StepService;
+import com.bbagent.agent.step.application.port.LlmInvalidResponseException;
 import com.bbagent.agent.step.contract.ActionType;
 import com.bbagent.agent.step.contract.AnswerArguments;
 import com.bbagent.agent.step.contract.BankReadArguments;
@@ -12,19 +11,11 @@ import com.bbagent.agent.step.contract.StepRequest;
 import com.bbagent.agent.step.contract.StepResponse;
 import jakarta.validation.Validation;
 import org.junit.jupiter.api.Test;
-import org.springframework.http.MediaType;
-import org.springframework.test.web.client.MockRestServiceServer;
-import org.springframework.web.client.RestClient;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.util.List;
-
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
-import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class PromptContextBuilderPiiTest {
 
@@ -137,50 +128,55 @@ class PromptContextBuilderPiiTest {
 
         AnswerArguments args = (AnswerArguments) response.getArguments();
         assertThat(args.getText())
-                .isEqualTo("Найден получатель ООО Ромашка, IBAN BY20OLMP31350000001000000933, УНП 190123456.");
+                .isEqualTo("Найден получатель ООО Ромашка, IBAN [скрыто], УНП [скрыто].");
     }
 
     @Test
-    void liveLlmClientClampsTemperatureSetsMaxTokensAndSendsOpenRouterHeaders() {
-        LiveLlmProperties props = new LiveLlmProperties();
-        props.setBaseUrl("https://openrouter.ai/api/v1");
-        props.setAllowedHosts(List.of("openrouter.ai:443"));
-        props.setModel("baidu/ernie-5.5-flash-preview:free");
-        props.setApiKey("sk-or-test");
-        props.setAllowOpenRouter(true);
-        props.setTemperature(0.8);
-        props.setMaxTokens(512);
-        props.setHttpReferer("https://bbagent.local");
-        props.setXTitle("BBAgent");
+    void masksBelarusianIdentifiersAndRepeatedNamesAcrossPromptSections() throws Exception {
+        StepRequest request = mapper.readValue("""
+                {
+                  "schema_version": 1, "run_id": "run_pii", "step_id": "step_pii", "trace_id": "trace_pii",
+                  "message": "Счёт BY13 NBRB 3600 9000 0000 2Z00 AB00, УНП AB1234567, ООО Синтетика и <IBAN_99>",
+                  "history": [{"role":"user","content":"Паспорт MP 1234567, код из СМС 638201. ООО Синтетика"}],
+                  "allowed_actions": ["answer"],
+                  "observations": [{
+                    "id": "obs_cp", "kind": "counterparty_candidates",
+                    "candidates": [{"id":"cp_001","name":"ООО Синтетика","unp":"190123456"}],
+                    "record": {"payerUnp": 190123456, "personalNumber": "1234567A123AB4",
+                               "registeredAddress": "Адрес тестовый", "purpose": "ООО Синтетика",
+                               "cardSecurityCode": 512, "amount": "500.00"}
+                  }]
+                }
+                """, StepRequest.class);
 
-        RestClient.Builder restBuilder = RestClient.builder();
-        MockRestServiceServer server = MockRestServiceServer.bindTo(restBuilder).build();
-        server.expect(requestTo("https://openrouter.ai/api/v1/chat/completions"))
-                .andExpect(header("HTTP-Referer", "https://bbagent.local"))
-                .andExpect(header("X-Title", "BBAgent"))
-                .andExpect(jsonPath("$.temperature").value(0.1))
-                .andExpect(jsonPath("$.max_tokens").value(512))
-                .andExpect(jsonPath("$.provider.zdr").value(true))
-                .andExpect(jsonPath("$.provider.data_collection").value("deny"))
-                .andRespond(withSuccess("""
-                        {"id":"1","model":"baidu/ernie-5.5-flash-preview:free","choices":[{"message":{"role":"assistant","content":"{\\"ok\\":true}"},"finish_reason":"stop"}]}
-                        """, MediaType.APPLICATION_JSON));
+        assertThat(new PromptContextBuilder(mapper, true).build(request).contextPayload())
+                .contains("<IBAN_1>", "<UNP_", "<CP_NAME_1>", "[REFERENCE]", "cp_001")
+                .doesNotContain("<PERSONAL_ID_1>", "<PASSPORT_1>", "<ADDRESS_1>", "500.00")
+                .doesNotContain("BY13 NBRB", "AB1234567", "190123456", "MP 1234567", "1234567A123AB4",
+                        "Адрес тестовый", "ООО Синтетика", "638201", "cardSecurityCode", "<IBAN_99>");
+    }
 
-        LiveLlmClient client = new LiveLlmClient(props, restBuilder, mapper);
-        PromptContextBuilder builder = new PromptContextBuilder(mapper, true);
-        var prompt = builder.build(StepRequest.builder()
-                .schemaVersion(1)
-                .runId("r1")
-                .stepId("s1")
-                .traceId("t1")
-                .message("Привет")
-                .history(List.of())
-                .observations(List.of())
-                .allowedActions(List.of("answer"))
-                .build());
+    @Test
+    void rejectsUnissuedAccountAliasBeforeReturningBankAction() throws Exception {
+        StepRequest request = mapper.readValue("""
+                {
+                  "schema_version": 1, "run_id": "run_pii", "step_id": "step_pii", "trace_id": "trace_pii",
+                  "message": "Уточни остаток", "history": [], "allowed_actions": ["bank_read"], "observations": []
+                }
+                """, StepRequest.class);
+        FakeLlmClient model = new FakeLlmClient();
+        model.enqueueResponse("""
+                {
+                  "step_id": "step_pii", "action": "bank_read",
+                  "arguments": {"operation": "get_balance", "filters": {"account_id": "<IBAN_543>"}},
+                  "evidence": []
+                }
+                """);
+        StepService service = new StepService(new PromptContextBuilder(mapper, true), model,
+                new StepDecisionValidator(mapper, Validation.buildDefaultValidatorFactory().getValidator()));
 
-        var output = client.generate(prompt);
-        assertThat(output.content()).isEqualTo("{\"ok\":true}");
-        server.verify();
+        assertThatThrownBy(() -> service.decide(request))
+                .isInstanceOf(LlmInvalidResponseException.class)
+                .hasMessageContaining("privacy reference");
     }
 }

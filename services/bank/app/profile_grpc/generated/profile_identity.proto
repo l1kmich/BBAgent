@@ -18,4 +18,5 @@ message BankUserContext {
   string sign_limit = 7;
   string signature_level = 8;
   bool can_sign = 9;
+  string phone = 10;
 }

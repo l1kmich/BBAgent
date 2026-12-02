@@ -1,6 +1,7 @@
 package com.bbagent.agent.step.adapter.llm.live;
 
 import com.bbagent.agent.step.application.port.LlmClient;
+import com.bbagent.agent.step.application.port.InferenceBudget;
 import com.bbagent.agent.step.application.port.LlmInvalidResponseException;
 import com.bbagent.agent.step.application.port.LlmPrompt;
 import com.bbagent.agent.step.application.port.LlmPromptMetadata;
@@ -25,6 +26,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InterruptedIOException;
 import java.net.SocketTimeoutException;
+import java.net.ProxySelector;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpTimeoutException;
@@ -39,6 +41,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Slf4j
 public class LiveLlmClient implements LlmClient {
@@ -79,6 +82,7 @@ public class LiveLlmClient implements LlmClient {
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(connectTimeout)
                 .followRedirects(HttpClient.Redirect.NEVER)
+                .proxy(ProxySelector.of(null))
                 .build();
 
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
@@ -99,9 +103,16 @@ public class LiveLlmClient implements LlmClient {
 
         URI endpointUri = allowlistValidator.validateAndResolve(properties);
         String endpointSummary = allowlistValidator.safeEndpointSummary(endpointUri);
+        int inputUnits = prompt.systemInstructions().getBytes(StandardCharsets.UTF_8).length
+                + prompt.contextPayload().getBytes(StandardCharsets.UTF_8).length + 128;
+        if (inputUnits > properties.getMaxInputUnits()) {
+            throw new LlmInvalidResponseException("Prompt exceeds input budget", "prompt", "input_budget");
+        }
         byte[] payload = serializeRequest(prompt, endpointUri);
+        InferenceBudget.startCall(properties.resolvedReadTimeout().toMillis());
 
         long startNanos = System.nanoTime();
+        AtomicBoolean metered = new AtomicBoolean();
         log.debug(
                 "Sending live LLM request to contour endpoint={}, model={}, stepId={}, traceId={}",
                 endpointSummary,
@@ -131,7 +142,7 @@ public class LiveLlmClient implements LlmClient {
                     .exchange((request, response) -> {
                         try (InputStream responseBody = response.getBody()) {
                             return handleResponse(response.getStatusCode(), responseBody, endpointSummary,
-                                    safeStepId, safeTraceId, startNanos);
+                                    safeStepId, safeTraceId, startNanos, metered);
                         }
                     }, false);
         } catch (ResourceAccessException ex) {
@@ -177,6 +188,10 @@ public class LiveLlmClient implements LlmClient {
             throw new LlmUnavailableException(
                     "LLM contour transport failure (" + exceptionType + ") for stepId=" + safeStepId
             );
+        } finally {
+            if (!metered.get()) {
+                logUsage(safeTraceId, safeStepId, null, elapsedMillis(startNanos));
+            }
         }
     }
 
@@ -202,8 +217,12 @@ public class LiveLlmClient implements LlmClient {
         String format = properties.getResponseFormatType();
         if (format != null && !format.isBlank()) {
             format = format.trim();
-            responseFormat = new OpenAiChatProtocol.ResponseFormat(format,
-                    "json_schema".equals(format) ? StepResponseSchema.forPrompt(prompt.metadata()) : null);
+            OpenAiChatProtocol.JsonSchema schema = null;
+            if ("json_schema".equals(format)) {
+                schema = "verifier".equals(properties.getRole())
+                        ? StepResponseSchema.verification(prompt.metadata()) : StepResponseSchema.forPrompt(prompt.metadata());
+            }
+            responseFormat = new OpenAiChatProtocol.ResponseFormat(format, schema);
         }
         OpenAiChatProtocol.ChatCompletionRequest requestBody = new OpenAiChatProtocol.ChatCompletionRequest(
                 properties.getModel().trim(),
@@ -217,7 +236,8 @@ public class LiveLlmClient implements LlmClient {
                 responseFormat,
                 ContourAllowlistValidator.isOpenRouter(endpointUri)
                         ? new OpenAiChatProtocol.ProviderPolicy(true, "deny",
-                                "json_schema".equals(format) ? true : null) : null
+                                "json_schema".equals(format) ? true : null) : null,
+                ContourAllowlistValidator.isOpenRouter(endpointUri) ? Map.of("enabled", false) : null
         );
         try {
             return objectMapper.writeValueAsBytes(requestBody);
@@ -232,7 +252,8 @@ public class LiveLlmClient implements LlmClient {
             String endpointSummary,
             String safeStepId,
             String safeTraceId,
-            long startNanos
+            long startNanos,
+            AtomicBoolean metered
     ) throws IOException {
         long latencyMs = elapsedMillis(startNanos);
 
@@ -311,7 +332,24 @@ public class LiveLlmClient implements LlmClient {
                 safeTraceId,
                 latencyMs
         );
+        logUsage(safeTraceId, safeStepId, parsed.usage(), latencyMs);
+        if (parsed.usage() != null) {
+            InferenceBudget.recordUsage(parsed.usage().input(), parsed.usage().output());
+        }
+        metered.set(true);
         return extractRawOutput(parsed, endpointSummary, safeStepId, safeTraceId, latencyMs);
+    }
+
+    private void logUsage(String traceId, String stepId, OpenAiChatProtocol.Usage usage, long latencyMs) {
+        Long cached = usage == null || usage.details() == null ? null : usage.details().cached();
+        log.info("llm_usage role={} model={} traceId={} stepId={} input={} output={} cached={} latency_ms={}",
+                properties.getRole(), sanitizeIdentifier(properties.getModel()), traceId, stepId,
+                tokenCount(usage == null ? null : usage.input()), tokenCount(usage == null ? null : usage.output()),
+                tokenCount(cached), latencyMs);
+    }
+
+    private String tokenCount(Long value) {
+        return value == null || value < 0 ? "unknown" : value.toString();
     }
 
     private OpenAiChatProtocol.ChatCompletionResponse parseResponseBody(
@@ -396,8 +434,8 @@ public class LiveLlmClient implements LlmClient {
         log.debug(
                 "Received live LLM response endpoint={}, model={}, finishReason={}, stepId={}, traceId={}, latencyMs={}",
                 endpointSummary,
-                resolvedModel,
-                finishReason,
+                sanitizeIdentifier(resolvedModel),
+                sanitizeIdentifier(finishReason),
                 safeStepId,
                 safeTraceId,
                 latencyMs

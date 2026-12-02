@@ -7,13 +7,11 @@ import logging
 import os
 import re
 import secrets
-import subprocess
 import time
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from tempfile import NamedTemporaryFile
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import UUID, uuid4
 
@@ -21,13 +19,12 @@ import httpx
 import psycopg
 from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
-from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -72,6 +69,7 @@ VOICE_URL = os.getenv("BBAGENT_VOICE_URL", "http://voice:8000/transcribe").strip
 VOICE_URL = VOICE_URL.rstrip("/")
 if not VOICE_URL.endswith("/transcribe"):
     VOICE_URL += "/transcribe"
+VOICE_SPEECH_URL = VOICE_URL.removesuffix("/transcribe") + "/speech"
 COOKIE = "bbagent_bank" if BROKERS else "bbagent"
 OIDC_COOKIE = "__Host-bbagent_oidc"
 OIDC_AUTH_URL = os.getenv("BBAGENT_OIDC_AUTH_URL", "").strip()
@@ -136,6 +134,7 @@ FINAL_BANK_STATUSES = frozenset({
     "CREDITED", "RETURNED", "REJECTED", "CANCELLED", "EXECUTED",
     "Исполнен", "Зачислен", "Возвращён", "Отклонён", "Отменён",
 })
+SIGN_TRACE_OPERATIONS = frozenset({"POST /sign", "POST /sign rejected"})
 REJECTED_BANK_STATUSES = frozenset({"REJECTED", "Отклонён", "Отклонен"})
 UNSIGNED_BANK_STATUS_IDS = frozenset({17000, 17010, 17015})
 UNSIGNED_BANK_STATUS_NAMES = frozenset({
@@ -208,6 +207,8 @@ def _extract_bank_error(response: httpx.Response, fallback: str) -> str:
         error = payload.get("error")
         if isinstance(error, dict) and isinstance(error.get("message"), str) and error["message"].strip():
             return error["message"].strip()
+        if isinstance(payload.get("code"), str) and isinstance(payload.get("message"), str) and payload["message"].strip():
+            return payload["message"].strip()
         if isinstance(payload.get("detail"), str) and payload["detail"].strip():
             return payload["detail"].strip()
     return fallback
@@ -302,6 +303,9 @@ def normalize_run_updated(current: dict, data: dict, event_time: str | None = No
             payment["document_id"] = str(doc_id_raw)
         if card.get("min_balance") is not None:
             payment["min_balance"] = str(card["min_balance"])
+        for field in ("recipient_account", "recipient_account_check", "created_at", "policy_checks"):
+            if field in card:
+                payment[field] = card[field]
     elif isinstance(data.get("payment"), dict):
         payment = data["payment"]
 
@@ -355,8 +359,14 @@ def normalize_run_updated(current: dict, data: dict, event_time: str | None = No
         "answer": answer,
         "upstream_version": version,
     }
-    if status == "working" and data.get("activity") in ("assistant", "bank", "rules", "draft"):
-        updated["activity"] = data["activity"]
+    activity = data.get("activity") or current.get("activity")
+    if status == "working" and activity in ("assistant", "bank", "rules", "draft"):
+        updated["activity"] = activity
+    stages = current.get("stages", [])
+    stage = updated.get("activity") or status
+    if not stages or stages[-1]["code"] != stage:
+        stages = (stages + [{"code": stage, "at": event_time}])[-24:]
+    updated["stages"] = stages
     if payment is not None:
         updated["payment"] = payment
         history = current.get("payment_history", []) if payment["id"] == (current.get("payment") or {}).get("id") else []
@@ -395,10 +405,20 @@ def normalize_run_updated(current: dict, data: dict, event_time: str | None = No
     if merged_bank_result:
         updated["bank_result"] = merged_bank_result
 
-    for field in ("sources", "trace", "forecast"):
+    for field in ("sources", "trace", "forecast", "plan", "audit"):
         value = data.get(field) if field in data else current.get(field)
         if value is not None:
             updated[field] = value
+
+    if "trace" in data and payment is not None and payment["id"] == (current.get("payment") or {}).get("id"):
+        trace = updated.get("trace") or []
+        decision_ids = {step.get("decision_id") for step in trace if step.get("operation") in SIGN_TRACE_OPERATIONS}
+        local_signatures = [
+            step for step in current.get("trace", [])
+            if step.get("operation") in SIGN_TRACE_OPERATIONS and step.get("decision_id") not in decision_ids
+        ]
+        if local_signatures:
+            updated["trace"] = trace + local_signatures
 
     raw_choices = data.get("choices") if "choices" in data else data.get("clarify_options") if "clarify_options" in data else data.get("options")
     if raw_choices is not None:
@@ -722,6 +742,7 @@ async def open_session(request: Request, response: Response):
 class Chat(BaseModel):
     message: str = Field(min_length=1, max_length=4000)
     continuation_id: str | None = None
+    choice_id: str | None = None
 
 
 @app.post("/chat", status_code=202)
@@ -735,7 +756,10 @@ async def chat(body: Chat, request: Request, idempotency_key: str = Header(min_l
         raise HTTPException(422, "Введите запрос.")
     previous = json.loads(owned(row["id"], body.continuation_id)["data"]) if body.continuation_id else None
     run_id, trace = str(uuid4()), str(uuid4())
-    data = {"status": "working", "answer": "Обрабатываем запрос…"}
+    data = {
+        "status": "working", "answer": "Обрабатываем запрос…",
+        "stages": [{"code": "working", "at": now()}],
+    }
     version = 0
     if not BROKERS:
         declined = body.message.strip().lower().rstrip(".!") in {"нет", "отмени", "отмена", "отменить платёж"}
@@ -756,6 +780,7 @@ async def chat(body: Chat, request: Request, idempotency_key: str = Header(min_l
             owner_id=f"client:{row['client']}:{owner_id}",
             message=body.message,
             **({"continuation_id": body.continuation_id} if previous is not None else {}),
+            **({"choice_id": body.choice_id} if body.choice_id else {}),
         ))
     return {"run_id": run_id}
 
@@ -842,12 +867,16 @@ async def voice_transcribe(request: Request):
 
 async def _voice_events(content: bytes, content_type: str, req_id: str):
     unavailable = "Распознавание пока недоступно. Запись сохранена для повтора."
+    yield '{"type":"status","stage":"uploaded"}\n'
     try:
         async with (
             httpx.AsyncClient(timeout=VOICE_TIMEOUT, trust_env=False) as client,
             client.stream(
                 "POST", VOICE_URL, files={"file": ("voice", content, content_type)},
-                headers={"X-Request-ID": req_id, "Accept": "application/x-ndjson"},
+                headers={
+                    "X-Request-ID": req_id,
+                    "Accept": "application/x-ndjson",
+                },
             ) as response,
         ):
             response.raise_for_status()
@@ -860,8 +889,11 @@ async def _voice_events(content: bytes, content_type: str, req_id: str):
             async for line in response.aiter_lines():
                 event = json.loads(line)
                 if not isinstance(event, dict):
-                    raise ValueError("Invalid voice event")
+                    raise ValueError("Invalid voice event")  # noqa: TRY004
                 kind = event.get("type")
+                if kind == "status" and event.get("stage") in ("decoding", "recognizing"):
+                    yield json.dumps({"type": kind, "stage": event["stage"]}) + "\n"
+                    continue
                 if kind == "error":
                     if event.get("code") == 422:
                         unavailable = "Не удалось распознать речь. Попробуйте записать ещё раз."
@@ -966,22 +998,6 @@ async def events(run_id: str, request: Request, after: int = -1):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
-def _speech_file(text: str) -> Path:
-    with NamedTemporaryFile(prefix="bbagent-speech-", suffix=".wav", delete=False) as output:
-        path = Path(output.name)
-    try:
-        subprocess.run(
-            ["espeak-ng", "-b", "1", "-v", "ru", "-s", "180", "-w", str(path), "--stdin"],
-            input=text.encode("utf-8"), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            check=True, timeout=5,
-        )
-    except (OSError, subprocess.SubprocessError) as exc:
-        path.unlink(missing_ok=True)
-        logger.warning("Speech synthesis failed type=%s", type(exc).__name__)
-        raise HTTPException(503, "Озвучивание ответа временно недоступно.") from None
-    return path
-
-
 @app.get("/runs/{run_id}/speech")
 @limiter.limit("12/minute")
 async def run_speech(run_id: str, request: Request):
@@ -990,11 +1006,16 @@ async def run_speech(run_id: str, request: Request):
     text = data.get("answer")
     if data["status"] in {"working", "submitting"} or not isinstance(text, str) or not text.strip():
         raise HTTPException(409, "Ответ ещё не готов к озвучиванию.")
-    path = await run_in_threadpool(_speech_file, text[:4000])
-    return FileResponse(
-        path, media_type="audio/wav", headers={"Cache-Control": "private, no-store"},
-        background=BackgroundTask(path.unlink, missing_ok=True),
-    )
+    try:
+        async with httpx.AsyncClient(timeout=VOICE_TIMEOUT, trust_env=False) as client:
+            response = await client.post(VOICE_SPEECH_URL, json={"text": text[:4000]})
+            response.raise_for_status()
+            if response.headers.get("content-type") != "audio/mpeg" or not response.content:
+                raise ValueError("Invalid voice service audio")
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning("Speech synthesis failed type=%s", type(exc).__name__)
+        raise HTTPException(503, "Озвучивание ответа временно недоступно.") from None
+    return Response(response.content, media_type="audio/mpeg", headers={"Cache-Control": "private, no-store"})
 
 
 class Version(BaseModel):
@@ -1125,6 +1146,8 @@ def _commit_sign_outcome(actor, row, payment_id: str, version: int, decision: st
             "outcome": outcome["bank_status"],
             "at": outcome.get("signed_at") or outcome.get("confirmed_at"),
             "decision_id": decision,
+            "actor_id": str(actor["actor"]),
+            "draft_version": version,
         }
     ]
     if BROKERS:
@@ -1158,6 +1181,7 @@ async def challenge(
     payment_id: str,
     body: Version,
     request: Request,
+    result: Response,
     idempotency_key: str | None = Header(default=None),
     x_request_id: str | None = Header(default=None),
 ):
@@ -1174,7 +1198,8 @@ async def challenge(
                 data = data | {"status": "waiting_confirmation", "answer": DEFAULT_ANSWERS["waiting_confirmation"]}
                 replace(row, data)
     eligible(data, payment, body.version)
-    token, expires = secrets.token_urlsafe(32), time.time() + 180
+    token, expires = secrets.token_urlsafe(32), time.time() + 300
+    phone_masked = None
     if BROKERS:
         signer_id = _parse_int_id(actor["actor"], "В профиле отсутствует идентификатор подписанта.")
         _parse_int_id(actor["client"], "В профиле отсутствует идентификатор клиента.")
@@ -1203,10 +1228,23 @@ async def challenge(
                 if response.status_code in (400, 404, 422):
                     raise HTTPException(422, _extract_bank_error(response, "Не удалось запросить SMS для этого документа."))
                 response.raise_for_status()
+                try:
+                    delivery = response.json()
+                except ValueError:
+                    delivery = {}
+                if isinstance(delivery, dict) and isinstance(delivery.get("phoneMasked"), str):
+                    phone_masked = delivery["phoneMasked"]
         except httpx.HTTPError:
             raise HTTPException(502, "Не удалось запросить SMS. Повторите попытку.")
     STORE.upsert_challenge(payment_id, actor["id"], body.version, token, expires)
-    return {"token": token, "expires_in": 180, "demo_code": "420156" if not BROKERS else None}
+    result.headers["Cache-Control"] = "no-store"
+    demo_code = "420156" if not BROKERS else os.getenv("BBAGENT_SYNTHETIC_OTP_CODE", "").strip()
+    return {
+        "token": token,
+        "expires_in": 180,
+        "phone_masked": phone_masked,
+        "demo_code": demo_code if re.fullmatch(r"[0-9]{6}", demo_code) else None,
+    }
 
 
 @app.post("/payments/{payment_id}/confirm")
@@ -1277,8 +1315,15 @@ async def confirm(
                 if response.status_code in (400, 401, 403, 404, 409, 422):
                     STORE.delete_challenges(payment_id)
                     STORE.delete_decision(payment_id, body.version)
-                    replace(row, data)
                     msg = _extract_bank_error(response, "Банк отклонил подпись. Проверьте полномочия и запросите новый код.")
+                    trace = data.get("trace", []) + [{
+                        "operation": "POST /sign rejected",
+                        "outcome": msg,
+                        "at": now(),
+                        "decision_id": decision,
+                        "draft_version": body.version,
+                    }]
+                    replace(row, data | {"trace": trace})
                     status_code = 403 if response.status_code in (401, 403) else 409 if response.status_code == 409 else 422
                     raise HTTPException(status_code, msg)
                 response.raise_for_status()
@@ -1292,9 +1337,11 @@ async def confirm(
                 if _is_unsigned_bank_doc(doc):
                     STORE.delete_decision(payment_id, body.version)
                     replace(row, data)
+                    timed_out = isinstance(exc, httpx.TimeoutException)
                     raise HTTPException(
-                        504 if isinstance(exc, httpx.TimeoutException) else 502,
-                        "Банк не ответил вовремя, документ не подписан. Повторите подтверждение.",
+                        504 if timed_out else 502,
+                        "Банк не ответил вовремя. Документ не подписан. Повторите подтверждение."
+                        if timed_out else "Банк вернул ошибку. Документ не подписан. Повторите подтверждение.",
                     )
                 outcome = _extract_sign_outcome(doc, decision)
                 STORE.delete_challenges(payment_id)

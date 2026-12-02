@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from .config import Settings, get_settings
 from .db import create_session_factory
 from .models import OutboxEvent, StepRecord, utcnow
-from .orchestrator import process_incoming_event
+from .orchestrator import process_incoming_event, recover_expired_runs
 from .tasks import dispatch_step_to_celery
 
 logger = logging.getLogger(__name__)
@@ -99,6 +99,11 @@ def handle_kafka_batch(
     return processed
 
 
+def recover_runs(session_factory: sessionmaker[Session], settings: Settings) -> None:
+    with session_factory() as session, session.begin():
+        recover_expired_runs(session, settings)
+
+
 async def run_orchestrator(settings: Settings | None = None) -> None:
     from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
     from aiokafka.errors import KafkaError
@@ -146,6 +151,7 @@ async def run_orchestrator(settings: Settings | None = None) -> None:
                         await asyncio.to_thread(mark_outbox_published, session_factory, outbox_id)
 
                     await asyncio.to_thread(dispatch_pending_steps, session_factory, cfg)
+                    await asyncio.to_thread(recover_runs, session_factory, cfg)
 
                     batches = await consumer.getmany(
                         timeout_ms=int(cfg.poll_interval_seconds * 1000),

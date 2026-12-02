@@ -226,7 +226,7 @@ class FakeLlmClientTest {
         assertThat(output.content()).isEqualTo(fixtureJson);
 
         LlmRawOutput classpathOutput = fakeLlmClient.generate(samplePrompt("s8", List.of("answer"), "Config check"));
-        assertThat(classpathOutput.content()).contains("provider: ${AGENT_LLM_PROVIDER:fake}");
+        assertThat(classpathOutput.content()).contains("provider: fake");
 
         assertThatThrownBy(() -> fakeLlmClient.enqueueFixture("fixtures/does-not-exist.json"))
                 .isInstanceOf(IllegalStateException.class)

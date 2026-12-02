@@ -1,2 +1,0 @@
-# Optional, fully local embeddings. The model must already be present in the protected environment.
-sentence-transformers==6.3.0

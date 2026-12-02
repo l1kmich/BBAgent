@@ -15,6 +15,7 @@ from app.mx.domain import REASONS, STAGES, Status, utc_text
 from app.mx.engine import CURRENCY_ALPHA
 from app.store import (
     STATUS_ACCEPTED,
+    STATUS_CANCELLED,
     STATUS_DRAFT,
     STATUS_EXECUTED,
     STATUS_READY,
@@ -340,27 +341,31 @@ class KafkaCommandProcessor:
         self, client_id: int, command_id: str, filters: dict[str, Any]
     ) -> dict[str, Any]:
         query = str(filters.get("query") or "").strip()
-        if not query:
+        if not any(char.isalnum() for char in query):
             raise BankError(400, "QUERY_REQUIRED", "Не задан поисковый запрос контрагента")
         q_cf = query.casefold()
         ids = self.store.client_counterparty_ids.get(client_id, [])
         matches = []
+        exact_matches = []
         for cp_id in ids:
             cp = self.store.counterparties.get(cp_id)
             if cp is None:
                 continue
-            if q_cf in cp["name"].casefold() or q_cf in str(cp.get("unp", "")).casefold():
-                matches.append(
-                    {
-                        "id": cp["counterparty_id"],
-                        "name": cp["name"],
-                        "unp": cp["unp"],
-                        "iban": cp["account"],
-                        "bic": cp["bic"],
-                        "bank": cp["bank"],
-                        "is_known": True,
-                    }
-                )
+            unp = str(cp.get("unp", "")).casefold()
+            candidate = {
+                "id": cp["counterparty_id"],
+                "name": cp["name"],
+                "unp": cp["unp"],
+                "iban": cp["account"],
+                "bic": cp["bic"],
+                "bank": cp["bank"],
+                "is_known": True,
+            }
+            if q_cf in (cp["name"].casefold(), unp):
+                exact_matches.append(candidate)
+            elif text_matches(query, cp["name"]) or q_cf in unp:
+                matches.append(candidate)
+        matches = exact_matches or matches
         return {
             "command_id": command_id,
             "operation": "FindCounterparty",
@@ -394,6 +399,8 @@ class KafkaCommandProcessor:
             and cp["bic"] == recipient_bic
             and cp["name"].casefold() == recipient_name.casefold()
         ]
+        if not matches and (recipient_unp := attrs.get("COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER")):
+            matches = [cp["counterparty_id"] for cp in parties if cp.get("unp") == recipient_unp]
         amount = attrs.get("COMMON_COLUMNS_AMOUNT")
         return {
             "document_id": str(document["id"]),
@@ -869,7 +876,15 @@ class KafkaCommandProcessor:
             else:
                 result["shortfall_amount"] = "0.00"
                 result["forecast_status"] = "SUFFICIENT"
-
+        if not any(
+            component.get("kind") in {"historical_transaction", "estimated_recurring", "obligation"}
+            for component in components
+        ):
+            data_gaps.append(
+                "Нет истории движений и подтверждённых будущих операций: прогноз условный"
+            )
+            result["forecast_status"] = "INCOMPLETE"
+            result["conditional"] = True
         return result
 
     def _resolve_counterparty(self, client_id: int, ref: str) -> dict[str, Any]:
@@ -1022,6 +1037,7 @@ class KafkaCommandProcessor:
             "COMMON_COLUMNS_CONTRAGENT_BANK_BIC": cp["bic"],
             "COMMON_COLUMNS_CONTRAGENT_BANK_COUNTRY_CODE": "112",
         }
+        account_check = self._recipient_account_check(db, client_id, attrs)
         if min_balance is not None:
             attrs["MIN_BALANCE"] = format_money(min_balance)
         self.store._validate_draft_business_rules(db, client_id, attrs)
@@ -1064,8 +1080,11 @@ class KafkaCommandProcessor:
                 "runId": run_id,
                 "paymentId": mx_row["payment_id"],
                 "minBalance": attrs.get("MIN_BALANCE"),
+                "recipientAccountCheck": account_check,
                 **({"sourceDocumentId": source_document_id} if source_document_id is not None else {}),
             },
+            run_id=run_id,
+            rule_ids=["POL-001", "POL-003", "POL-004"],
         )
         response: dict[str, Any] = {
             "command_id": command_id,
@@ -1077,14 +1096,77 @@ class KafkaCommandProcessor:
             "account_id": account_id,
             "counterparty_id": cp["counterparty_id"],
             "recipient": cp["name"],
+            "recipient_account": cp["account"],
+            "recipient_account_check": account_check,
+            "created_at": doc_row["created_at"],
             "amount": format_money(amount),
             "currency": currency,
             "purpose": purpose,
             "execution_date": exec_date_iso,
+            "policy_checks": [
+                {
+                    "rule_id": "POL-001",
+                    "severity": "INFO",
+                    "status": "PASS",
+                    "reason": "Сумма в положительной десятичной форме и в пределах лимита",
+                },
+                {
+                    "rule_id": "POL-003",
+                    "severity": "INFO",
+                    "status": "PASS",
+                    "reason": "Доступных средств достаточно с учётом резерва",
+                },
+                {
+                    "rule_id": "POL-004",
+                    "severity": "INFO",
+                    "status": "PASS",
+                    "reason": "Активный дубликат платежа не найден",
+                },
+                *(
+                    [{
+                        "rule_id": "POL-005",
+                        "severity": "WARN",
+                        "status": account_check["status"],
+                        "reason": (
+                            "Счёт получателя отличается от предыдущего исполненного платежа"
+                            if account_check["status"] == "CHANGED"
+                            else "В истории нет исполненного платежа этому получателю"
+                        ),
+                    }]
+                    if account_check["status"] in {"CHANGED", "NO_HISTORY"}
+                    else []
+                ),
+            ],
         }
         if min_balance is not None:
             response["min_balance"] = format_money(min_balance)
         return response
+
+    @staticmethod
+    def _recipient_account_check(
+        db: Connection[Any], client_id: int, attributes: dict[str, Any]
+    ) -> dict[str, str]:
+        previous = db.execute(
+            """SELECT id, attributes::jsonb ->> 'COMMON_COLUMNS_CONTRAGENT_ACCOUNT' AS account
+               FROM documents
+               WHERE client_id = %s AND doc_type = 'PAYDOCBY'
+                 AND status::jsonb ->> 'id' = %s
+                 AND coalesce(attributes::jsonb ->> 'COMMON_COLUMNS_DIRECTION', 'OUT') = 'OUT'
+                 AND attributes::jsonb ->> 'COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER' = %s
+                 AND nullif(attributes::jsonb ->> 'COMMON_COLUMNS_CONTRAGENT_ACCOUNT', '') IS NOT NULL
+               ORDER BY to_date(attributes::jsonb ->> 'COMMON_COLUMNS_DOC_DATE', 'DD.MM.YYYY') DESC NULLS LAST,
+                        id DESC
+               LIMIT 1""",
+            (client_id, str(STATUS_EXECUTED["id"]), attributes["COMMON_COLUMNS_CONTRAGENT_IDENTIFICATION_NUMBER"]),
+        ).fetchone()
+        if previous is None:
+            return {"status": "NO_HISTORY"}
+        account = attributes["COMMON_COLUMNS_CONTRAGENT_ACCOUNT"]
+        return {
+            "status": "UNCHANGED" if previous["account"] == account else "CHANGED",
+            "previous_account": previous["account"],
+            "source_document_id": str(previous["id"]),
+        }
 
     def _find_document_by_payment_or_id(
         self, db: Connection[Any], client_id: int, payment_ref: str
@@ -1163,6 +1245,7 @@ class KafkaCommandProcessor:
             )
 
         doc_id = int(doc_row["id"])
+        account_check = self._recipient_account_check(db, client_id, attrs)
         self.store._validate_draft_business_rules(db, client_id, attrs, exclude_doc_id=doc_id)
         db.execute(
             "UPDATE documents SET attributes = %s, status = %s, version = version + 1 WHERE id = %s",
@@ -1190,6 +1273,7 @@ class KafkaCommandProcessor:
                 "attributeNames": sorted(changes.keys()),
                 "version": int(updated["version"]),
                 "paymentId": mx_row["payment_id"],
+                "recipientAccountCheck": account_check,
             },
         )
         return {
@@ -1199,6 +1283,15 @@ class KafkaCommandProcessor:
             "payment_id": mx_row["payment_id"],
             "document_id": str(doc_id),
             "draft_version": int(updated["version"]),
+            "account_id": attrs["COMMON_COLUMNS_CUSTOMER_ACCOUNT"],
+            "recipient": attrs["COMMON_COLUMNS_CONTRAGENT"],
+            "recipient_account": attrs["COMMON_COLUMNS_CONTRAGENT_ACCOUNT"],
+            "recipient_account_check": account_check,
+            "amount": attrs["COMMON_COLUMNS_AMOUNT"],
+            "currency": CURRENCY_ALPHA[str(attrs["COMMON_COLUMNS_CUSTOMER_CURRENCY_CODE"])],
+            "purpose": attrs["PAYMENT_PURPOSE"],
+            "created_at": updated["created_at"],
+            **({"min_balance": attrs["MIN_BALANCE"]} if attrs.get("MIN_BALANCE") is not None else {}),
         }
 
     def _handle_cancel_draft(
@@ -1224,7 +1317,7 @@ class KafkaCommandProcessor:
             raise BankError(409, "DOCUMENT_LOCKED", "Нельзя отменить документ в текущем статусе")
 
         doc_id = int(doc_row["id"])
-        cancelled = {**STATUS_REJECTED, "businessDescription": "Черновик отменен пользователем"}
+        cancelled = {**STATUS_CANCELLED, "businessDescription": "Черновик отменен пользователем"}
         db.execute(
             "UPDATE documents SET status = %s, version = version + 1 WHERE id = %s",
             (_json(cancelled), doc_id),
@@ -1329,6 +1422,7 @@ class KafkaCommandProcessor:
             STATUS_ACCEPTED["id"]: Status.ACCEPTED,
             STATUS_EXECUTED["id"]: Status.CREDITED,
             STATUS_REJECTED["id"]: Status.REJECTED,
+            STATUS_CANCELLED["id"]: Status.CANCELLED,
         }
         mapped = status_map.get(int(doc_status["id"]), Status.DRAFT)
         stage, label, next_step = STAGES[mapped]

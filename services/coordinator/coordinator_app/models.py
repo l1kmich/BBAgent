@@ -74,6 +74,15 @@ class PendingCommand(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class AgentAttempt(Base):
+    __tablename__ = "agent_attempts"
+
+    step_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(128), index=True)
+    units: Mapped[int] = mapped_column(Integer)
+
+
 class ProcessedEvent(Base):
     __tablename__ = "processed_events"
 

@@ -139,6 +139,7 @@ def test_kafka_create_edit_cancel_draft_and_s7_pol003_and_http_sign_outbox(
                     sign_limit="5000.00",
                     signature_level="FIRST",
                     can_sign=True,
+                    phone="+375291112233",
                 )
             raise BankError(401, "INVALID_ACCESS_TOKEN", "Invalid")
 
@@ -194,6 +195,12 @@ def test_kafka_create_edit_cancel_draft_and_s7_pol003_and_http_sign_outbox(
         payment_id = created_evt["payload"]["payment_id"]
         doc_id = int(created_evt["payload"]["document_id"])
         assert created_evt["payload"]["draft_version"] == 1
+        assert created_evt["payload"]["recipient_account"] != ACCOUNT
+        assert created_evt["payload"]["recipient_account_check"] == {
+            "status": "CHANGED",
+            "previous_account": "BY45BPSB30121962750139330099",
+            "source_document_id": "20095253",
+        }
 
         edited_evt = proc.process_envelope(
             _cmd(
@@ -209,6 +216,7 @@ def test_kafka_create_edit_cancel_draft_and_s7_pol003_and_http_sign_outbox(
         )
         assert edited_evt["payload"]["status"] == "AWAITING_CONFIRMATION"
         assert edited_evt["payload"]["draft_version"] == 2
+        assert edited_evt["payload"]["recipient_account_check"] == created_evt["payload"]["recipient_account_check"]
 
         # Sign via HTTP (web BFF flow)
         app = create_app(store, _FakeProfile())

@@ -22,7 +22,9 @@ test('search, repeat, sign and restore the bank status', async ({ page }) => {
   await expect(payment.getByText('Принят банком')).toBeVisible();
   await page.reload();
   await expect(payment.getByText('Принят банком')).toBeVisible();
-  await expect(payment.getByText('Подписан', { exact: false })).toBeVisible();
+  await expect(payment.getByText(/^Подписан /)).toBeVisible();
+  await payment.getByText('Объяснить платёж').click();
+  await expect(payment.getByText(/^Подтверждение отправил подписант/)).toBeVisible();
 });
 
 test('starts a new dialog and keeps earlier requests available at mobile width', async ({ page }) => {
@@ -119,6 +121,13 @@ test('renders structured RunUpdated clarify choices, sources, forecast, trace, a
       total: '500.00',
       currency: 'BYN',
       min_balance: '500.00',
+      recipient_account: 'BY02BPSB30121962750139330000',
+      created_at: '2026-12-01T11:58:00Z',
+      recipient_account_check: {
+        status: 'CHANGED',
+        previous_account: 'BY45BPSB30121962750139330099',
+        source_document_id: '20095253',
+      },
     },
     bank_result: {
       stage: 'SETTLED',
@@ -140,6 +149,9 @@ test('renders structured RunUpdated clarify choices, sources, forecast, trace, a
   await expect(forecast.getByText('Плановые списания')).toBeVisible();
   await expect(forecast.getByText('700,00 BYN', { exact: true })).toBeVisible();
   await expect(page.getByText('Неснижаемый остаток')).toBeVisible();
+  await expect(page.getByText('Счёт получателя отличается от предыдущего.', { exact: false })).toBeVisible();
+  await page.getByText('Объяснить платёж').click();
+  await expect(page.getByText('Документ для сравнения №20095253')).toBeVisible();
   await expect(page.getByText('Дата документа: 01.12.2026')).toBeVisible();
   await expect(page.getByText('Принят банком: 01.12.2026 12:00:00')).toBeVisible();
   await page.getByText('MX-квитанции и сверка').click();
@@ -152,8 +164,9 @@ test('renders structured RunUpdated clarify choices, sources, forecast, trace, a
 
 test('records voice input and populates composer via /api/voice/transcribe', async ({ page }) => {
   await page.addInitScript(() => {
+    const track = { readyState: 'live', stop: () => {} };
     Object.defineProperty(navigator, 'mediaDevices', {
-      value: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }) },
+      value: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) },
     });
     class FakeMediaRecorder {
       mimeType = 'audio/webm';
@@ -218,4 +231,16 @@ test('reads an MX status report and rejects a malformed replacement', async ({ p
   await expect(review.getByRole('status')).toHaveText('Файл не прочитан');
   await expect(review.getByRole('alert')).toContainText('Не удалось прочитать XML');
   await expect(review.getByRole('region', { name: 'Отчёт MX' })).toHaveCount(0);
+});
+
+test('reveals answer text progressively and shows financial totals immediately', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('textbox', { name: 'Сообщение' }).fill('Сколько денег на счёте?');
+  await page.getByRole('textbox', { name: 'Сообщение' }).press('Enter');
+  const answer = page.locator('.answer-text');
+  await expect(answer).toHaveAttribute('aria-busy', 'true');
+  const balance = page.getByRole('region', { name: 'Доступные средства' });
+  await expect(balance).toContainText(/3\s000,00\sBYN/);
+  await expect(answer).toHaveText('Доступно 3000.00 BYN на расчётном счёте.');
+  await expect(answer).toHaveAttribute('aria-busy', 'false');
 });

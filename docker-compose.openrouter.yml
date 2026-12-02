@@ -1,20 +1,20 @@
 services:
   agent:
+    networks: !override [step-api, model-egress]
     environment:
-      SPRING_PROFILES_ACTIVE: live
-      AGENT_LLM_PROVIDER: openai-compatible
-      AGENT_LLM_BASE_URL: https://openrouter.ai/api/v1
-      AGENT_LLM_ALLOWED_HOSTS: openrouter.ai:443
-      AGENT_LLM_ALLOW_OPENROUTER: "true"
-      AGENT_LLM_MODEL: ${OPENROUTER_CHAT_MODEL:-deepseek/deepseek-v4.1-flash-1017}
-      AGENT_LLM_API_KEY: ${OPENROUTER_API_KEY:?Set OPENROUTER_API_KEY for approved OpenRouter use}
-      AGENT_LLM_RESPONSE_FORMAT_TYPE: json_schema
-      AGENT_LLM_HTTP_REFERER: ""
-      AGENT_LLM_X_TITLE: ""
+      SPRING_PROFILES_ACTIVE: openrouter
+      AGENT_LLM_PROVIDER: openrouter
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?Set the OpenRouter API key}
+      OPENROUTER_CHAT_MODEL: ${OPENROUTER_CHAT_MODEL:-deepseek/deepseek-v4.1-flash-1017}
+      AGENT_VERIFIER_MODE: ${AGENT_VERIFIER_MODE:-SELECTIVE}
+  knowledge:
+    environment:
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?Set the OpenRouter API key}
+      SEARCH_MODE: ${KNOWLEDGE_SEARCH_MODE:-hybrid}
+  web:
+    environment:
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?Set the OpenRouter API key}
 
-  voice:
-    environment:
-      VOICE_PROVIDER: openrouter
-      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:?Set OPENROUTER_API_KEY for approved OpenRouter use}
-      OPENROUTER_STT_MODEL: ${OPENROUTER_STT_MODEL:-openai/whisper-large-v3}
-    volumes: !reset []
+networks:
+  model-egress:
+    driver: bridge

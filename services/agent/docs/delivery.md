@@ -20,7 +20,7 @@ docker stop bbagent-agent-smoke
 
 После согласования среды используйте digest из задачи публикации. Подготовьте существующую внутреннюю сеть Docker с доступом worker к агенту и агента к согласованной модели. Доставьте образ в контур через разрешённый реестр. Для доступа к закрытому пакету нужен доступ на чтение.
 
-Файл окружения передаётся при запуске. Задайте рабочие `AGENT_SERVICE_TOKEN`, `AGENT_LLM_BASE_URL`, `AGENT_LLM_ALLOWED_HOSTS`, `AGENT_LLM_MODEL`, `AGENT_LLM_TIMEOUT_MS` и, при необходимости, `AGENT_LLM_API_KEY`. Используйте стандартный профиль агента. Координатор использует тот же сервисный токен и вызывает `http://bbagent-agent:8080/steps` во внутренней сети.
+Передайте `OPENROUTER_API_KEY` и внутренний `AGENT_SERVICE_TOKEN` в окружении. Координатор использует тот же сервисный токен и вызывает `http://bbagent-agent:8080/steps` во внутренней сети.
 
 ```text
 docker run -d --name bbagent-agent --restart unless-stopped --network bbagent-internal --env-file /secure/agent.env ghcr.io/wittiden/bbagent-agent@sha256:<digest>

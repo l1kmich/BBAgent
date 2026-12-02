@@ -169,6 +169,7 @@ async def test_bootstrap_keycloak_provisions_realm_roles_clients_and_seed_users_
     assert set(users_by_name.keys()) == {"director", "accountant", "viewer", "bank_admin"}
 
     director = users_by_name["director"]
+    assert director["attributes"]["phone"] == ["+375291112244"]
     assert director["attributes"]["bank_client_id"] == ["2000000020"]
     assert director["attributes"]["bank_user_id"] == ["30700048"]
     assert director["attributes"]["position_id"] == ["1100000026"]
@@ -180,6 +181,7 @@ async def test_bootstrap_keycloak_provisions_realm_roles_clients_and_seed_users_
     }
 
     accountant = users_by_name["accountant"]
+    assert accountant["attributes"]["phone"] == ["+375291112233"]
     assert accountant["attributes"]["bank_client_id"] == ["2000000020"]
     assert accountant["attributes"]["bank_user_id"] == ["30700047"]
     assert accountant["attributes"]["position_id"] == ["1100000025"]

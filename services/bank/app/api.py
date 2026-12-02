@@ -52,6 +52,7 @@ from app.security import (
     require_bank_user,
     resolve_bank_user,
 )
+from app.sms import SmsDeliveryError, SmsGateway, build_sms_gateway, mask_phone
 from app.store import BankStore, fault_injection_enabled, mask_pii, mask_pii_text
 
 api = APIRouter(
@@ -279,7 +280,7 @@ def cancel_document(
 @api.post(
     "/clients/{client_id}/documents/{document_id}/otp",
     status_code=201,
-    summary="Issue a synthetic one-time SMS code for a signer",
+    summary="Issue a one-time SMS code for a signer",
 )
 def issue_otp(
     client_id: int,
@@ -293,10 +294,27 @@ def issue_otp(
         raise BankError(403, "SIGNATURE_PERMISSION_REQUIRED", "У пользователя нет права подписи")
     if user.bank_user_id <= 0 or body.signerId != user.bank_user_id:
         raise BankError(403, "SIGNER_MISMATCH", "Подписант не совпадает с профилем пользователя")
+    phone = user.phone.strip()
+    if not phone:
+        raise BankError(
+            422,
+            "PHONE_REQUIRED",
+            "В профиле пользователя не указан номер телефона для SMS-подтверждения",
+        )
     _enforce_sign_limit(request, client_id, document_id, user)
-    result = _store(request).issue_otp(
+    result, code = _store(request).issue_otp(
         client_id, document_id, body.signerId, _request_id(request), user.user_id
     )
+    try:
+        request.app.state.sms_gateway.send(phone, code)
+    except SmsDeliveryError as exc:
+        _store(request).revoke_otp(result["challengeId"])
+        raise BankError(
+            502,
+            "SMS_DELIVERY_FAILED",
+            "Не удалось отправить SMS с кодом подтверждения. Повторите попытку.",
+        ) from exc
+    result["phoneMasked"] = mask_phone(phone)
     return JSONResponse(status_code=201, content=result)
 
 
@@ -565,6 +583,7 @@ def _log_safe_error(request: Request, exc: Exception) -> None:
 def create_app(
     store: BankStore | None = None,
     profile_identity_client: ProfileIdentityClient | None = None,
+    sms_gateway: SmsGateway | None = None,
     *,
     rate_limit: str | None = None,
     kafka_bootstrap: str | None = None,
@@ -584,6 +603,8 @@ def create_app(
             application.state.bank_store = BankStore()
         if application.state.profile_identity_client is None:
             application.state.profile_identity_client = ProfileGrpcClient()
+        if application.state.sms_gateway is None:
+            application.state.sms_gateway = build_sms_gateway()
         tasks: list[asyncio.Task[None]] = []
         if resolved_kafka:
             tasks.append(
@@ -618,6 +639,7 @@ def create_app(
     )
     app.state.bank_store = store
     app.state.profile_identity_client = profile_identity_client
+    app.state.sms_gateway = sms_gateway
     app.state.store_lock = threading.Lock()
     app.state.limiter = app_limiter
     app.include_router(api)

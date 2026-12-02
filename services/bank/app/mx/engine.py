@@ -835,6 +835,23 @@ class MxEngine:
         now_iso = utc_text(datetime.now(UTC))
         payment_id = mx_row["payment_id"]
         data = self._row_payment_data(mx_row)
+        if approved:
+            amount = Decimal(str(data.amount_minor)) / Decimal("100")
+            available = Decimal(str(balance_after))
+            if amount > available:
+                raise BankError(
+                    422,
+                    "INSUFFICIENT_FUNDS_AT_REVIEW",
+                    f"Недостаточно средств для подтверждения: доступно {available:.2f}, "
+                    f"требуется {amount:.2f}",
+                    rule_id="POL-003",
+                    severity="BLOCK",
+                    details={
+                        "available_amount": f"{available:.2f}",
+                        "requested_amount": f"{amount:.2f}",
+                        "deficit_amount": f"{amount - available:.2f}",
+                    },
+                )
         db.execute(
             """INSERT INTO mx_review_actions(payment_id, actor_id, decision, evidence_type, reference, reviewed_at)
                VALUES (%s, %s, %s, %s, %s, %s)""",

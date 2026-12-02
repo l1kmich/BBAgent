@@ -3,11 +3,13 @@ server:
 
 agent:
   llm:
-    provider: ${AGENT_LLM_PROVIDER:fake}
-    base-url: ${AGENT_LLM_BASE_URL:http://localhost:11434/v1}
-    model: ${AGENT_LLM_MODEL:fake-model}
-    api-key: ${AGENT_LLM_API_KEY:}
+    provider: fake
+    model: fake-model
+    api-key: ""
     timeout-ms: ${AGENT_LLM_TIMEOUT_MS:5000}
-    allowed-hosts: ${AGENT_LLM_ALLOWED_HOSTS:localhost,127.0.0.1}
   security:
     service-token: ${AGENT_SERVICE_TOKEN:test-token}
+  publication:
+    enabled: ${AGENT_PUBLICATION_ENABLED:false}
+  verifier:
+    mode: OFF

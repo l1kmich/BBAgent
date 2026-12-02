@@ -15,6 +15,14 @@ ACCOUNT = "BY02BPSB30121962750139330010"
 CLIENT_ID = 2000000020
 
 
+class RecordingSmsGateway:
+    def __init__(self) -> None:
+        self.messages: list[tuple[str, str]] = []
+
+    def send(self, phone: str, code: str) -> None:
+        self.messages.append((phone, code))
+
+
 @pytest.fixture
 def client(bank_store: BankStore) -> Iterator[TestClient]:
     store = bank_store
@@ -44,6 +52,7 @@ def client(bank_store: BankStore) -> Iterator[TestClient]:
                     sign_limit="5000.00",
                     signature_level="FIRST",
                     can_sign=True,
+                    phone="+375291112244",
                 )
             if access_token == "viewer-token":
                 return BankUser(
@@ -57,6 +66,18 @@ def client(bank_store: BankStore) -> Iterator[TestClient]:
                     signature_level="",
                     can_sign=False,
                 )
+            if access_token == "no-phone-token":
+                return BankUser(
+                    user_id="no-phone-sub",
+                    username="no-phone",
+                    bank_client_id=CLIENT_ID,
+                    bank_user_id=30700047,
+                    position_id=1100000025,
+                    roles=frozenset({"CLIENT_ACCOUNTANT"}),
+                    sign_limit="5000.00",
+                    signature_level="FIRST",
+                    can_sign=True,
+                )
             if access_token != "user-token":
                 raise BankError(401, "INVALID_ACCESS_TOKEN", "Invalid access token")
             return BankUser(
@@ -69,6 +90,7 @@ def client(bank_store: BankStore) -> Iterator[TestClient]:
                 sign_limit="5000.00",
                 signature_level="FIRST",
                 can_sign=True,
+                phone="+375291112233",
             )
 
         async def close(self) -> None:
@@ -77,7 +99,7 @@ def client(bank_store: BankStore) -> Iterator[TestClient]:
         async def ready(self, timeout_seconds: float = 1.0) -> bool:
             return True
 
-    app = create_app(store, FakeProfileIdentityClient())
+    app = create_app(store, FakeProfileIdentityClient(), RecordingSmsGateway())
     with TestClient(app) as test_client:
         yield test_client
     store.close()
@@ -154,6 +176,28 @@ def issue_otp(
     )
     assert response.status_code == 201
     assert response.json()["expiresAt"]
+    assert client.app.state.sms_gateway.messages[-1][1] == "123456"
+
+
+def test_otp_is_sent_to_the_profile_phone_and_requires_a_phone(client: TestClient) -> None:
+    document_id = create_ready_draft(client)
+    response = client.post(
+        f"/api/v1/clients/{CLIENT_ID}/documents/{document_id}/otp",
+        headers=headers(),
+        json={"signerId": 30700047},
+    )
+
+    assert response.status_code == 201
+    assert response.json()["phoneMasked"] == "***2233"
+    assert client.app.state.sms_gateway.messages[-1] == ("+375291112233", "123456")
+
+    missing_phone = client.post(
+        f"/api/v1/clients/{CLIENT_ID}/documents/{document_id}/otp",
+        headers=headers(Authorization="Bearer no-phone-token"),
+        json={"signerId": 30700047},
+    )
+    assert missing_phone.status_code == 422
+    assert missing_phone.json()["code"] == "PHONE_REQUIRED"
 
 
 def test_routes_use_profile_identity_and_archive_client_fixture(client: TestClient) -> None:
@@ -368,6 +412,30 @@ def test_create_patch_and_sign_do_not_debit_until_actual_execution(client: TestC
     assert sum(item["documentId"] == document_id for item in transactions) == 1
 
 
+def test_http_cancel_sets_cancelled_status_and_revokes_otp(client: TestClient) -> None:
+    assert client.post("/admin/reset", headers=admin_headers(), json={"scenario": "S4"}).status_code == 200
+    document_id = create_ready_draft(client)
+    issue_otp(client, document_id, 30700047)
+    cancelled = client.post(
+        f"/api/v1/clients/{CLIENT_ID}/documents/{document_id}/cancel",
+        headers=headers(**{"X-Idempotency-Key": "00000000-0000-4000-8000-000000000010"}),
+        params={"version": 2},
+    )
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"]["name"] == "Отменён"
+    assert cancelled.json()["status"]["id"] == 17043
+    signed = client.post(
+        f"/api/v1/clients/{CLIENT_ID}/documents/{document_id}/sign",
+        headers=headers(**{"X-Idempotency-Key": "00000000-0000-4000-8000-000000000011"}),
+        json={"signerId": 30700047, "signType": "OTP_SMS", "signature": "123456"},
+    )
+    assert signed.status_code == 409
+    audit = client.get("/admin/audit", headers=admin_headers()).json()
+    cancelled_entry = next(item for item in audit if item["action"] == "document.draft.cancelled")
+    assert cancelled_entry["ruleIds"] == []
+    assert "runId" in cancelled_entry
+
+
 def test_idempotency_replay_and_conflicting_reuse(client: TestClient) -> None:
     body = {"docType": "PAYDOCBY", "serviceType": "MOBILE_CLIENT", "customerCreatorId": 30700047}
     key = "00000000-0000-4000-8000-000000000005"
@@ -508,31 +576,45 @@ def test_otp_is_bound_to_document_version_and_expires(client: TestClient) -> Non
     assert expired.json()["code"] == "OTP_EXPIRED"
 
 
-def test_draft_rejected_for_insufficient_funds_at_signature(client: TestClient) -> None:
+def test_draft_rejected_for_insufficient_funds_at_creation(client: TestClient) -> None:
     scenario = client.post("/admin/reset", headers=admin_headers(), json={"scenario": "S7_800"})
     assert scenario.status_code == 200
-    document_id = create_ready_draft(client, "1500.00")
-    issue_otp(client, document_id, 30700047)
-    result = client.post(
-        f"/api/v1/clients/{CLIENT_ID}/documents/{document_id}/sign",
-        headers=headers(**{"X-Idempotency-Key": "00000000-0000-4000-8000-000000000009"}),
-        json={"signerId": 30700047, "signType": "OTP_SMS", "signature": "123456"},
+    created = client.post(
+        f"/api/v1/clients/{CLIENT_ID}/documents",
+        headers=headers(**{"X-Idempotency-Key": "00000000-0000-4000-8000-000000000001"}),
+        json={
+            "docType": "PAYDOCBY",
+            "serviceType": "MOBILE_CLIENT",
+            "customerCreatorId": 30700047,
+        },
+    )
+    assert created.status_code == 201
+    document_id = created.json()["id"]
+    result = client.patch(
+        f"/api/v1/clients/{CLIENT_ID}/documents/{document_id}",
+        headers=headers(),
+        json={"attributes": payment_attributes("1500.00")},
     )
     balance = client.get(f"/api/v1/accounts/{ACCOUNT}/balance", headers=headers()).json()
 
     assert result.status_code == 422
     assert result.json()["code"] == "INSUFFICIENT_FUNDS"
+    assert result.json()["rule_id"] == "POL-003"
+    assert result.json()["details"]["deficit_amount"] == "700.00"
     assert balance["balance"] == "800.00"
 
 
-def test_fault_injection_clock_reset_and_public_admin_controls(client: TestClient) -> None:
+@pytest.mark.parametrize("failure_status", [500, 503])
+def test_fault_injection_clock_reset_and_public_admin_controls(
+    client: TestClient, failure_status: int
+) -> None:
     clock = client.post("/admin/clock", headers=admin_headers(), json={"today": "2026-12-01"})
     fault = client.post(
         "/admin/faults",
         headers=admin_headers(),
         json={
             "operation": "clients.get",
-            "statusCode": 503,
+            "statusCode": failure_status,
             "count": 1,
             "message": "Simulated outage",
         },
@@ -543,7 +625,7 @@ def test_fault_injection_clock_reset_and_public_admin_controls(client: TestClien
 
     assert clock.json() == {"today": "2026-12-01"}
     assert fault.status_code == 200
-    assert failed.status_code == 503
+    assert failed.status_code == failure_status
     assert failed.json()["message"] == "Simulated outage"
     assert recovered.status_code == 200
     assert reset.json()["today"] == "2026-11-24"

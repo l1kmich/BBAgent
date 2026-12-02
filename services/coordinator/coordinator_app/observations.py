@@ -126,6 +126,12 @@ def bank_result_to_observation(payload: dict[str, Any], obs_id: str) -> dict[str
 
         obs["kind"] = "draft_result"
         draft_data = clean.get("draft") if isinstance(clean.get("draft"), dict) else {}
+        account_check = clean.get("recipient_account_check") or draft_data.get("recipient_account_check")
+        observed_check = (
+            {key: account_check[key] for key in ("status", "source_document_id") if key in account_check}
+            if isinstance(account_check, dict)
+            else None
+        )
         draft = {
             k: v
             for k, v in (
@@ -133,6 +139,9 @@ def bank_result_to_observation(payload: dict[str, Any], obs_id: str) -> dict[str
                 ("payment_id", clean.get("payment_id") or draft_data.get("payment_id")),
                 ("account_id", clean.get("account_id") or draft_data.get("account_id")),
                 ("counterparty_id", clean.get("counterparty_id") or draft_data.get("counterparty_id")),
+                ("recipient", clean.get("recipient") or draft_data.get("recipient")),
+                ("recipient_account_check", observed_check),
+                ("created_at", clean.get("created_at") or draft_data.get("created_at")),
                 ("amount", clean.get("amount") or draft_data.get("amount")),
                 ("currency", clean.get("currency") or draft_data.get("currency")),
                 ("purpose", clean.get("purpose") or draft_data.get("purpose")),
@@ -267,4 +276,14 @@ def draft_result_to_card(
     )
     if document_id is not None and str(document_id).strip():
         card["document_id"] = str(document_id)
+    if isinstance(payload.get("recipient_account"), str) and payload["recipient_account"].strip():
+        card["recipient_account"] = payload["recipient_account"]
+    check = payload.get("recipient_account_check")
+    if isinstance(check, dict) and check.get("status") in {"NO_HISTORY", "UNCHANGED", "CHANGED"}:
+        card["recipient_account_check"] = check
+    if isinstance(payload.get("created_at"), str):
+        card["created_at"] = payload["created_at"]
+    policy_checks = payload.get("policy_checks")
+    if isinstance(policy_checks, list):
+        card["policy_checks"] = [item for item in policy_checks[:20] if isinstance(item, dict)]
     return card

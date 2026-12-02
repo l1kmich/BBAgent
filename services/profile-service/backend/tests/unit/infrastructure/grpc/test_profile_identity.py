@@ -39,6 +39,7 @@ class FakeKeycloakAdmin:
                 "enabled": True,
                 "username": "accountant",
                 "attributes": {
+                    "phone": ["+375291112233"],
                     "bank_client_id": ["2000000020"],
                     "bank_user_id": ["30700047"],
                     "position_id": ["1100000025"],
@@ -95,6 +96,37 @@ async def test_resolve_bank_user_uses_keycloak_identity_and_bank_attributes() ->
     assert result.roles == ["CLIENT_USER", "CLIENT_ACCOUNTANT"]
     assert result.sign_limit == "5000.00"
     assert result.can_sign is True
+    assert result.phone == "+375291112233"
+
+
+@pytest.mark.unit
+@pytest.mark.asyncio
+async def test_resolve_bank_user_rejects_signer_without_phone() -> None:
+    admin = FakeKeycloakAdmin(
+        {
+            "keycloak-user-1": {
+                "enabled": True,
+                "username": "accountant",
+                "attributes": {
+                    "bank_client_id": ["2000000020"],
+                    "bank_user_id": ["30700047"],
+                    "position_id": ["1100000025"],
+                    "sign_limit": ["5000.00"],
+                    "signature_level": ["FIRST"],
+                },
+            }
+        }
+    )
+    servicer = ProfileIdentityServicer(FakeOpenID(), admin)
+
+    with pytest.raises(RpcAbort) as error:
+        await servicer.ResolveBankUser(
+            ResolveBankUserRequest(),
+            FakeContext("Bearer valid-token"),
+        )
+
+    assert error.value.status == grpc.StatusCode.PERMISSION_DENIED
+    assert "phone" in error.value.details
 
 
 @pytest.mark.unit
@@ -235,13 +267,13 @@ async def test_resolve_bank_user_rejects_disabled_user() -> None:
     "attributes",
     [
         {},
-        {"bank_client_id": ["0"], "bank_user_id": ["1"], "position_id": ["1"], "sign_limit": ["100"]},
-        {"bank_client_id": ["2000000020"], "position_id": ["1"], "sign_limit": ["100"]},
-        {"bank_client_id": ["2000000020"], "bank_user_id": ["1"], "sign_limit": ["100"]},
-        {"bank_client_id": ["2000000020"], "bank_user_id": ["1"], "position_id": ["1"]},
-        {"bank_client_id": ["2000000020"], "bank_user_id": ["1"], "position_id": ["1"], "sign_limit": ["0"]},
-        {"bank_client_id": ["2000000020"], "bank_user_id": ["1"], "position_id": ["1"], "sign_limit": ["-10"]},
-        {"bank_client_id": ["2000000020"], "bank_user_id": ["1"], "position_id": ["1"], "sign_limit": ["NaN"]},
+        {"phone": ["+375291112233"], "bank_client_id": ["0"], "bank_user_id": ["1"], "position_id": ["1"], "sign_limit": ["100"]},
+        {"phone": ["+375291112233"], "bank_client_id": ["2000000020"], "position_id": ["1"], "sign_limit": ["100"]},
+        {"phone": ["+375291112233"], "bank_client_id": ["2000000020"], "bank_user_id": ["1"], "sign_limit": ["100"]},
+        {"phone": ["+375291112233"], "bank_client_id": ["2000000020"], "bank_user_id": ["1"], "position_id": ["1"]},
+        {"phone": ["+375291112233"], "bank_client_id": ["2000000020"], "bank_user_id": ["1"], "position_id": ["1"], "sign_limit": ["0"]},
+        {"phone": ["+375291112233"], "bank_client_id": ["2000000020"], "bank_user_id": ["1"], "position_id": ["1"], "sign_limit": ["-10"]},
+        {"phone": ["+375291112233"], "bank_client_id": ["2000000020"], "bank_user_id": ["1"], "position_id": ["1"], "sign_limit": ["NaN"]},
     ],
 )
 async def test_resolve_bank_user_rejects_invalid_signer_attributes(
